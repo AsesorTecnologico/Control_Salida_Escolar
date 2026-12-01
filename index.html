@@ -640,21 +640,32 @@
 
       const currentTs = Number((appState && appState._updatedAt) || 0);
       const incomingTs = Number(incoming._updatedAt || 0);
-      const diffExists = hasMeaningfulDiff(appState, incoming);
 
-      if (!diffExists && incomingTs <= currentTs) {
+      // Si ambos tienen timestamp y el entrante es estrictamente más antiguo, ignorar
+      if (incomingTs > 0 && currentTs > 0 && incomingTs < currentTs) {
+        return false;
+      }
+
+      const diffExists = hasMeaningfulDiff(appState, incoming);
+      // Si el timestamp es igual y no hay cambios reales, no re-renderizar innecesariamente
+      if (incomingTs > 0 && incomingTs === currentTs && !diffExists) {
+        return false;
+      }
+      // Si no hay timestamp pero tampoco hay diferencia real, no tocar la vista
+      if (!incomingTs && !diffExists) {
         return false;
       }
 
       isApplyingRemoteState = true;
       try {
-        if (!incoming._updatedAt || (diffExists && incomingTs <= currentTs)) {
-          incoming._updatedAt = Math.max(currentTs + 1, incomingTs || Date.now());
+        // Conserva el timestamp más reciente si el entrante no traía uno mayor
+        if (!incoming._updatedAt || (currentTs > 0 && incoming._updatedAt < currentTs)) {
+          incoming._updatedAt = currentTs || Date.now();
         }
         ensureDayRollover(incoming);
         appState = incoming;
         lastPushedSerialized = JSON.stringify(appState);
-        localStorage.setItem(STORAGE_KEY, lastPushedSerialized);
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
         lastSyncedAt = new Date().toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
         syncStatusText = `Sincronizado (${sourceLabel} ${lastSyncedAt})`;
         updateHeaderBadges();
@@ -670,9 +681,7 @@
 
     async function pushStateToCloud(st, actionName = 'SYNC_STATE', extraPayload = {}) {
       if (!st || typeof st !== 'object') return false;
-      if (!isApplyingRemoteState) {
-        st._updatedAt = Date.now();
-      }
+      if (!st._updatedAt) st._updatedAt = Date.now();
 
       const endpoints = getSyncEndpoints();
       const payloadStr = JSON.stringify(st);
@@ -719,7 +728,7 @@
                 headers: { 'Content-Type': 'text/plain;charset=utf-8' },
                 body: scriptBody
               });
-              await new Promise(r => setTimeout(r, 700));
+              await new Promise(r => setTimeout(r, 600));
               try {
                 const checkRes = await fetch(`${ep.pullUrl}?_check=${Date.now()}`, { cache: 'no-store' });
                 if (checkRes.ok) {
