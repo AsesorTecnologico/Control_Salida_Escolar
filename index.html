@@ -388,30 +388,6 @@
       };
     }
 
-    function getHorarioDeGrado(gradoStr = '', sedeCode = '') {
-  if (!appState.horariosPorGrado) {
-    appState.horariosPorGrado = {};
-  }
-  const gKey = String(gradoStr || '').trim();
-  const nivel = getNivelDeGrado(gKey);
-  const hn = getHorarioDeNivel(nivel);
-  const sedeKey = sedeCode ? `${sedeCode}::${gKey}` : '';
-  if (sedeKey && appState.horariosPorGrado[sedeKey]) {
-    return Object.assign({ origen: `Grado (${gKey})` }, appState.horariosPorGrado[sedeKey]);
-  }
-  if (gKey && appState.horariosPorGrado[gKey]) {
-    return Object.assign({ origen: `Grado (${gKey})` }, appState.horariosPorGrado[gKey]);
-  }
-  return {
-    grado: gKey || nivel,
-    nivel,
-    horaIngreso: hn.horaIngreso,
-    horaSalida: hn.horaSalida,
-    diasActivos: hn.diasActivos || 'Lunes a Viernes',
-    origen: `Nivel (${nivel})`
-  };
-}
-
     function buildDefaultHorariosPorSede(baseHorario = buildDefaultHorarioGlobal()) {
       const map = {};
       const nivelesDef = buildDefaultHorariosPorNivel();
@@ -524,6 +500,11 @@
     // cada día todos los alumnos se activan como PRESENTE y se reinician los estados diarios.
     function migrarListaAlumnosParaSiguienteDia(stateObj, nuevaFecha) {
       const targetDate = nuevaFecha || getNextDayISO(stateObj.fechaOperativa);
+      const prevMap = ensureHorariosPorDia(stateObj);
+      const origenSnapshot = prevMap[stateObj.fechaOperativa]
+        ? JSON.parse(JSON.stringify(prevMap[stateObj.fechaOperativa]))
+        : null;
+
       stateObj.tbl_alumnos = stateObj.tbl_alumnos.map(a => ({
         codigoAlumno: a.codigoAlumno,
         codigoSede: a.codigoSede,
@@ -542,6 +523,13 @@
       stateObj.tbl_notificaciones_aula = [];
       stateObj.tbl_salidas_estudiantes = [];
       stateObj.fechaOperativa = targetDate;
+
+      if (!stateObj.horariosPorDia) stateObj.horariosPorDia = {};
+      if (origenSnapshot && !stateObj.horariosPorDia[targetDate]) {
+        stateObj.horariosPorDia[targetDate] = origenSnapshot;
+      } else {
+        ensureHorariosPorDia(stateObj);
+      }
     }
 
     function ensureDayRollover(stateObj) {
@@ -960,12 +948,14 @@
 
     function actualizarTablasOperativasAdmin() {
       if (!currentUser || currentUser.perfil !== 'ADMINISTRADOR') return;
+      ensureHorariosPorDia(appState);
       const fresh = buildFreshTablesState({
         aulas: appState.tbl_aulas_permanentes,
         horario: appState.horarioGlobal,
         horariosPorNivel: appState.horariosPorNivel,
         horariosPorSede: appState.horariosPorSede
       });
+      fresh.horariosPorDia = appState.horariosPorDia;
       appState = fresh;
       saveState(appState);
       updateHeaderBadges();
