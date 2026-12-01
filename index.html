@@ -1169,6 +1169,45 @@
     // =========================================================================
     // 5. AULAS PERMANENTES POR SEDE + CARGA DE ALUMNOS (MANUAL Y DESDE EXCEL)
     // =========================================================================
+    let adminListaPagina = 1;
+    const ADMIN_LISTA_PAGE_SIZE = 25;
+    let adminListaFiltroTexto = '';
+    let adminListaFiltroGrado = '';
+    let adminListaFiltroAula = '';
+
+    function eliminarTodoPorSedeAdmin(codigoSede) {
+      if (!currentUser || currentUser.perfil !== 'ADMINISTRADOR') return;
+      const sedeObj = getSedeConfig(codigoSede);
+      const alumnosAntes = appState.tbl_alumnos.length;
+      const aulasAntes = appState.tbl_aulas_permanentes.length;
+
+      appState.tbl_alumnos = appState.tbl_alumnos.filter(a => a.codigoSede !== codigoSede);
+      appState.tbl_aulas_permanentes = appState.tbl_aulas_permanentes.filter(a => a.codigoSede !== codigoSede);
+      appState.tbl_notificaciones_aula = (appState.tbl_notificaciones_aula || []).filter(n => n.codigoSede !== codigoSede);
+      appState.tbl_salidas_estudiantes = (appState.tbl_salidas_estudiantes || []).filter(s => s.codigoSede !== codigoSede);
+
+      if (editingAulaId && !appState.tbl_aulas_permanentes.some(a => a.idAula === editingAulaId)) {
+        editingAulaId = null;
+      }
+      adminListaPagina = 1;
+      adminListaFiltroTexto = '';
+      adminListaFiltroGrado = '';
+      adminListaFiltroAula = '';
+
+      const borradosAlumnos = alumnosAntes - appState.tbl_alumnos.length;
+      const borradosAulas = aulasAntes - appState.tbl_aulas_permanentes.length;
+
+      saveState();
+      syncTableEvent('BULK_DELETE_SEDE_RECORDS', {
+        codigoSede,
+        borradosAlumnos,
+        borradosAulas,
+        fechaDia: appState.fechaOperativa
+      });
+      renderCurrentTab();
+      showToast(`Eliminación masiva en ${sedeObj.nombreSede}: ${borradosAlumnos} alumno(s) y ${borradosAulas} aula(s) eliminados.`);
+    }
+
     function eliminarAlumnoSede(codigoAlumno) {
       const sedeCode = getActiveSedeCode();
       const idx = appState.tbl_alumnos.findIndex(a => a.codigoAlumno === codigoAlumno && a.codigoSede === sedeCode);
@@ -1270,10 +1309,83 @@
       const aulasSede = getAulasPermanentesDeSede(sedeCode);
       const alumnosSede = appState.tbl_alumnos.filter(a => a.codigoSede === sedeCode);
       const aulaEnEdicion = editingAulaId ? aulasSede.find(x => x.idAula === editingAulaId) : null;
+      const isAdmin = currentUser && currentUser.perfil === 'ADMINISTRADOR';
+
+      // Resumen visual por aula (evita renderizar miles de filas pesadas de golpe)
+      const resumenAulasMap = new Map();
+      aulasSede.forEach(au => {
+        resumenAulasMap.set(au.nombreAula, {
+          aula: au.nombreAula,
+          grado: au.grado || 'General',
+          total: 0,
+          presentes: 0,
+          faltas: 0
+        });
+      });
+      alumnosSede.forEach(al => {
+        const key = al.aula || 'Sin Aula';
+        if (!resumenAulasMap.has(key)) {
+          resumenAulasMap.set(key, {
+            aula: key,
+            grado: al.grado || 'General',
+            total: 0,
+            presentes: 0,
+            faltas: 0
+          });
+        }
+        const entry = resumenAulasMap.get(key);
+        entry.total += 1;
+        if (al.asistencia === ASISTENCIA.FALTA) entry.faltas += 1;
+        else entry.presentes += 1;
+      });
+      const resumenAulasArr = Array.from(resumenAulasMap.values());
+
+      const gradosFiltro = Array.from(new Set(alumnosSede.map(a => a.grado).filter(Boolean)));
+      const aulasFiltro = Array.from(new Set([
+        ...aulasSede.map(a => a.nombreAula).filter(Boolean),
+        ...alumnosSede.map(a => a.aula).filter(Boolean)
+      ]));
+
+      const alumnosFiltrados = alumnosSede.filter(a => {
+        if (adminListaFiltroGrado && a.grado !== adminListaFiltroGrado) return false;
+        if (adminListaFiltroAula && a.aula !== adminListaFiltroAula) return false;
+        if (adminListaFiltroTexto) {
+          const q = adminListaFiltroTexto.toLowerCase();
+          const match = String(a.nombreAlumno || '').toLowerCase().includes(q)
+            || String(a.grado || '').toLowerCase().includes(q)
+            || String(a.aula || '').toLowerCase().includes(q);
+          if (!match) return false;
+        }
+        return true;
+      });
+
+      const totalPaginas = Math.max(1, Math.ceil(alumnosFiltrados.length / ADMIN_LISTA_PAGE_SIZE));
+      if (adminListaPagina > totalPaginas) adminListaPagina = totalPaginas;
+      const inicioIdx = (adminListaPagina - 1) * ADMIN_LISTA_PAGE_SIZE;
+      const alumnosPagina = alumnosFiltrados.slice(inicioIdx, inicioIdx + ADMIN_LISTA_PAGE_SIZE);
 
       container.innerHTML = `
         <div class="space-y-6 fade-in">
           ${renderAdminSedeSelectorHtml()}
+
+          ${isAdmin ? `
+            <!-- ELIMINACIÓN MASIVA POR SEDE (SOLO ADMINISTRADOR) -->
+            <div class="bg-rose-50/90 rounded-2xl border border-rose-200 p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div class="flex items-center gap-2">
+                  <span class="px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase bg-rose-600 text-white">Eliminación Masiva</span>
+                  <h3 class="text-sm font-extrabold text-rose-950">Limpiar todos los registros de ${sedeCfg.nombreSede}</h3>
+                </div>
+                <p class="text-xs text-rose-800 mt-0.5">
+                  Elimina de una sola vez <strong>${alumnosSede.length} alumno(s)</strong>, <strong>${aulasSede.length} aula(s)</strong> y el historial del día de esta sede.
+                </p>
+              </div>
+              <button id="btnEliminarMasivoSede" type="button"
+                class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shadow transition">
+                Eliminar Todo en ${sedeCfg.codigoSede}
+              </button>
+            </div>
+          ` : ''}
 
           <!-- AULAS PERMANENTES DE LA SEDE (SE CREAN UNA VEZ Y PERDURAN TODOS LOS DÍAS) -->
           <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
@@ -1355,7 +1467,7 @@
             </div>
           </div>
 
-          <!-- CARGA DE ALUMNOS (INDIVIDUAL O DESDE EXCEL) + LISTA MIGRABLE -->
+          <!-- CARGA DE ALUMNOS (INDIVIDUAL O DESDE EXCEL) + VISTA VISUAL LIGERA PAGINADA -->
           <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div class="space-y-4 h-fit">
               <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
@@ -1398,40 +1510,88 @@
 
               <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
                 <h3 class="text-sm font-extrabold text-slate-900 mb-1">Carga Masiva desde Excel</h3>
-                <p class="text-xs text-slate-500 mb-3">Columnas esperadas: <strong>Nombre Alumno</strong>, <strong>Grado</strong> y <strong>Aula</strong> (la lista cargada puede migrar de un día a otro).</p>
+                <p class="text-xs text-slate-500 mb-3">Columnas: <strong>Nombre Alumno</strong>, <strong>Grado</strong> y <strong>Aula</strong>.</p>
                 <input id="excelAlumnosInput" type="file" accept=".xlsx,.xls,.csv"
                   class="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-emerald-50 file:text-emerald-800 hover:file:bg-emerald-100 cursor-pointer" />
               </div>
             </div>
 
-            <div class="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-              <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <div class="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-4">
+              <div class="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h3 class="text-base font-extrabold text-slate-900">Lista de Alumnos — ${sedeCfg.nombreSede}</h3>
-                  <p class="text-xs text-slate-500">La misma lista migra al día siguiente con estado <strong>PRESENTE</strong> o puede eliminarse si es necesario.</p>
+                  <h3 class="text-base font-extrabold text-slate-900">Resumen Visual e Importación — ${sedeCfg.nombreSede}</h3>
+                  <p class="text-xs text-slate-500">Vista ligera por tarjetas de aula y paginación (${ADMIN_LISTA_PAGE_SIZE} por página) para evitar lentitud.</p>
                 </div>
-                <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-700">${alumnosSede.length} alumno(s)</span>
+                <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-800">${alumnosSede.length} total &bull; ${alumnosFiltrados.length} filtrados</span>
               </div>
 
+              <!-- TARJETAS VISUALES POR AULA (CLICKEABLES PARA FILTRAR) -->
+              <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                ${resumenAulasArr.length ? resumenAulasArr.map(item => {
+                  const pct = item.total > 0 ? Math.round((item.presentes / item.total) * 100) : 0;
+                  const active = adminListaFiltroAula === item.aula;
+                  return `
+                    <button type="button" data-filter-aula-card="${item.aula}"
+                      class="text-left p-3 rounded-xl border transition ${active ? 'border-blue-600 bg-blue-50/80 ring-2 ring-blue-200' : 'border-slate-200 bg-slate-50/60 hover:bg-slate-100/70'}">
+                      <div class="flex items-center justify-between gap-1">
+                        <span class="text-xs font-extrabold text-slate-900 truncate">${item.aula}</span>
+                        <span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-white border border-slate-200 text-slate-700">${item.total}</span>
+                      </div>
+                      <p class="text-[10px] text-slate-500 truncate mt-0.5">${item.grado}</p>
+                      <div class="mt-2 h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
+                        <div class="h-full bg-emerald-600" style="width:${pct}%"></div>
+                      </div>
+                      <div class="flex justify-between text-[10px] font-semibold mt-1">
+                        <span class="text-emerald-700">${item.presentes} pres.</span>
+                        <span class="text-rose-700">${item.faltas} falt.</span>
+                      </div>
+                    </button>
+                  `;
+                }).join('') : `<div class="col-span-full text-xs text-slate-400">Sin aulas o alumnos en esta sede.</div>`}
+              </div>
+
+              <!-- FILTROS LIGEROS -->
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <input id="inpFiltroListaAdmin" type="text" value="${adminListaFiltroTexto}"
+                  placeholder="Buscar alumno, grado o aula..."
+                  class="px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs font-semibold" />
+                <select id="selFiltroGradoAdmin" class="px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs font-semibold">
+                  <option value="">Todos los grados</option>
+                  ${gradosFiltro.map(g => `<option value="${g}" ${adminListaFiltroGrado === g ? 'selected' : ''}>${g}</option>`).join('')}
+                </select>
+                <div class="flex gap-2">
+                  <select id="selFiltroAulaAdmin" class="flex-1 px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs font-semibold">
+                    <option value="">Todas las aulas</option>
+                    ${aulasFiltro.map(au => `<option value="${au}" ${adminListaFiltroAula === au ? 'selected' : ''}>${au}</option>`).join('')}
+                  </select>
+                  ${(adminListaFiltroTexto || adminListaFiltroGrado || adminListaFiltroAula) ? `
+                    <button id="btnResetFiltrosAdmin" type="button" class="px-2.5 py-2 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-bold">
+                      Limpiar
+                    </button>
+                  ` : ''}
+                </div>
+              </div>
+
+              <!-- TABLA PAGINADA -->
               <div class="overflow-x-auto border border-slate-200 rounded-xl">
                 <table class="w-full text-left text-xs">
                   <thead class="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
                     <tr>
-                      <th class="px-4 py-2.5">Nombre Alumno</th>
-                      <th class="px-4 py-2.5">Grado</th>
-                      <th class="px-4 py-2.5">Aula</th>
-                      <th class="px-4 py-2.5">Asistencia</th>
-                      <th class="px-4 py-2.5 text-right">Eliminar</th>
+                      <th class="px-3.5 py-2">Nombre Alumno</th>
+                      <th class="px-3.5 py-2">Grado</th>
+                      <th class="px-3.5 py-2">Aula</th>
+                      <th class="px-3.5 py-2">Asistencia</th>
+                      <th class="px-3.5 py-2 text-right">Acción</th>
                     </tr>
                   </thead>
                   <tbody class="divide-y divide-slate-100">
-                    ${alumnosSede.length ? alumnosSede.map(a => `
-                      <tr>
-                        <td class="px-4 py-2.5 font-bold text-slate-900">${a.nombreAlumno}</td>
-                        <td class="px-4 py-2.5 text-slate-700">${a.grado}</td>
-                        <td class="px-4 py-2.5 font-semibold text-blue-800">${a.aula}</td>
-                        <td class="px-4 py-2.5">${getAsistenciaBadge(a.asistencia)}</td>
-                        <td class="px-4 py-2.5 text-right">
+                    ${alumnosPagina.length ? alumnosPagina.map(a => `
+                      <tr class="hover:bg-slate-50/70">
+                        <td class="px-3.5 py-2 font-bold text-slate-900">${a.nombreAlumno}</td>
+                        <td class="px-3.5 py-2 text-slate-700">${a.grado}</td>
+                        <td class="px-3.5 py-2 font-semibold text-blue-800">${a.aula}</td>
+                        <td class="px-3.5 py-2">${getAsistenciaBadge(a.asistencia)}</td>
+                        <td class="px-3.5 py-2 text-right">
                           <button type="button" data-del-alumno="${a.codigoAlumno}"
                             class="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold text-[11px]">
                             Eliminar
@@ -1440,11 +1600,27 @@
                       </tr>
                     `).join('') : `
                       <tr>
-                        <td colspan="5" class="px-4 py-8 text-center text-slate-400">No hay alumnos cargados en esta sede.</td>
+                        <td colspan="5" class="px-4 py-7 text-center text-slate-400">No hay registros que coincidan con el filtro.</td>
                       </tr>
                     `}
                   </tbody>
                 </table>
+              </div>
+
+              <!-- CONTROLES DE PAGINACIÓN -->
+              <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+                <span>Mostrando ${alumnosFiltrados.length ? inicioIdx + 1 : 0}–${Math.min(inicioIdx + ADMIN_LISTA_PAGE_SIZE, alumnosFiltrados.length)} de ${alumnosFiltrados.length}</span>
+                <div class="flex items-center gap-2">
+                  <button id="btnAdminPrevPage" type="button" ${adminListaPagina <= 1 ? 'disabled' : ''}
+                    class="px-3 py-1 rounded-lg border border-slate-300 bg-white font-bold disabled:opacity-40">
+                    Anterior
+                  </button>
+                  <span class="font-mono font-bold">Pág. ${adminListaPagina} / ${totalPaginas}</span>
+                  <button id="btnAdminNextPage" type="button" ${adminListaPagina >= totalPaginas ? 'disabled' : ''}
+                    class="px-3 py-1 rounded-lg border border-slate-300 bg-white font-bold disabled:opacity-40">
+                    Siguiente
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -1519,6 +1695,91 @@
       container.querySelectorAll('[data-del-aula]').forEach(btn => {
         btn.addEventListener('click', () => eliminarAulaPermanenteSede(btn.dataset.delAula));
       });
+
+      const bulkDelBtn = document.getElementById('btnEliminarMasivoSede');
+      if (bulkDelBtn) {
+        bulkDelBtn.addEventListener('click', () => {
+          const ok = window.confirm(
+            `¿Seguro que deseas eliminar TODOS los registros de ${sedeCfg.nombreSede} (${alumnosSede.length} alumnos y ${aulasSede.length} aulas)? Esta acción no se puede deshacer.`
+          );
+          if (ok) {
+            eliminarTodoPorSedeAdmin(sedeCode);
+          }
+        });
+      }
+
+      container.querySelectorAll('[data-filter-aula-card]').forEach(cardBtn => {
+        cardBtn.addEventListener('click', () => {
+          const auName = cardBtn.dataset.filterAulaCard;
+          adminListaFiltroAula = adminListaFiltroAula === auName ? '' : auName;
+          adminListaPagina = 1;
+          renderCurrentTab();
+        });
+      });
+
+      const inpFiltroAdmin = document.getElementById('inpFiltroListaAdmin');
+      if (inpFiltroAdmin) {
+        inpFiltroAdmin.addEventListener('input', e => {
+          adminListaFiltroTexto = e.target.value;
+          adminListaPagina = 1;
+          const pos = e.target.selectionStart;
+          renderCurrentTab();
+          const nextEl = document.getElementById('inpFiltroListaAdmin');
+          if (nextEl) {
+            nextEl.focus();
+            if (typeof pos === 'number') nextEl.setSelectionRange(pos, pos);
+          }
+        });
+      }
+
+      const selGradoAdmin = document.getElementById('selFiltroGradoAdmin');
+      if (selGradoAdmin) {
+        selGradoAdmin.addEventListener('change', e => {
+          adminListaFiltroGrado = e.target.value;
+          adminListaPagina = 1;
+          renderCurrentTab();
+        });
+      }
+
+      const selAulaAdmin = document.getElementById('selFiltroAulaAdmin');
+      if (selAulaAdmin) {
+        selAulaAdmin.addEventListener('change', e => {
+          adminListaFiltroAula = e.target.value;
+          adminListaPagina = 1;
+          renderCurrentTab();
+        });
+      }
+
+      const btnResetAdmin = document.getElementById('btnResetFiltrosAdmin');
+      if (btnResetAdmin) {
+        btnResetAdmin.addEventListener('click', () => {
+          adminListaFiltroTexto = '';
+          adminListaFiltroGrado = '';
+          adminListaFiltroAula = '';
+          adminListaPagina = 1;
+          renderCurrentTab();
+        });
+      }
+
+      const btnPrev = document.getElementById('btnAdminPrevPage');
+      if (btnPrev) {
+        btnPrev.addEventListener('click', () => {
+          if (adminListaPagina > 1) {
+            adminListaPagina -= 1;
+            renderCurrentTab();
+          }
+        });
+      }
+
+      const btnNext = document.getElementById('btnAdminNextPage');
+      if (btnNext) {
+        btnNext.addEventListener('click', () => {
+          if (adminListaPagina < totalPaginas) {
+            adminListaPagina += 1;
+            renderCurrentTab();
+          }
+        });
+      }
 
       container.querySelectorAll('[data-del-alumno]').forEach(btn => {
         btn.addEventListener('click', () => eliminarAlumnoSede(btn.dataset.delAlumno));
