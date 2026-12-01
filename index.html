@@ -797,7 +797,7 @@
     }
 
     async function pullStateFromCloud(forceApply = false) {
-      if (activeSyncInFlight) return false;
+      if (activeSyncInFlight || activePushInFlight) return false;
       activeSyncInFlight = true;
       const endpoints = getSyncEndpoints();
       try {
@@ -1209,10 +1209,18 @@
       if (editingAulaId && !appState.tbl_aulas_permanentes.some(a => a.idAula === editingAulaId)) {
         editingAulaId = null;
       }
-      adminListaPagina = 1;
       adminListaFiltroTexto = '';
-      adminListaFiltroGrado = '';
-      adminListaFiltroAula = '';
+adminListaFiltroGrado = '';
+adminListaFiltroAula = '';
+adminListaPagina = 1;
+const fileInputEl = document.getElementById('excelAlumnosInput');
+if (fileInputEl) fileInputEl.value = '';
+renderCurrentTab();
+await syncTableEvent('IMPORT_EXCEL_ALUMNOS', {
+  codigoSede: sedeCode,
+  agregados,
+  fechaDia: appState.fechaOperativa
+});
 
       const borradosAlumnos = alumnosAntes - appState.tbl_alumnos.length;
       const borradosAulas = aulasAntes - appState.tbl_aulas_permanentes.length;
