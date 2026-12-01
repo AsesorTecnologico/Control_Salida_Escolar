@@ -388,6 +388,30 @@
       };
     }
 
+    function getHorarioDeGrado(gradoStr = '', sedeCode = '') {
+  if (!appState.horariosPorGrado) {
+    appState.horariosPorGrado = {};
+  }
+  const gKey = String(gradoStr || '').trim();
+  const nivel = getNivelDeGrado(gKey);
+  const hn = getHorarioDeNivel(nivel);
+  const sedeKey = sedeCode ? `${sedeCode}::${gKey}` : '';
+  if (sedeKey && appState.horariosPorGrado[sedeKey]) {
+    return Object.assign({ origen: `Grado (${gKey})` }, appState.horariosPorGrado[sedeKey]);
+  }
+  if (gKey && appState.horariosPorGrado[gKey]) {
+    return Object.assign({ origen: `Grado (${gKey})` }, appState.horariosPorGrado[gKey]);
+  }
+  return {
+    grado: gKey || nivel,
+    nivel,
+    horaIngreso: hn.horaIngreso,
+    horaSalida: hn.horaSalida,
+    diasActivos: hn.diasActivos || 'Lunes a Viernes',
+    origen: `Nivel (${nivel})`
+  };
+}
+
     function buildDefaultHorariosPorSede(baseHorario = buildDefaultHorarioGlobal()) {
       const map = {};
       const nivelesDef = buildDefaultHorariosPorNivel();
