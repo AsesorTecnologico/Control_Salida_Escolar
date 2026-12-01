@@ -500,11 +500,6 @@
     // cada día todos los alumnos se activan como PRESENTE y se reinician los estados diarios.
     function migrarListaAlumnosParaSiguienteDia(stateObj, nuevaFecha) {
       const targetDate = nuevaFecha || getNextDayISO(stateObj.fechaOperativa);
-      const prevMap = ensureHorariosPorDia(stateObj);
-      const origenSnapshot = prevMap[stateObj.fechaOperativa]
-        ? JSON.parse(JSON.stringify(prevMap[stateObj.fechaOperativa]))
-        : null;
-
       stateObj.tbl_alumnos = stateObj.tbl_alumnos.map(a => ({
         codigoAlumno: a.codigoAlumno,
         codigoSede: a.codigoSede,
@@ -523,13 +518,6 @@
       stateObj.tbl_notificaciones_aula = [];
       stateObj.tbl_salidas_estudiantes = [];
       stateObj.fechaOperativa = targetDate;
-
-      if (!stateObj.horariosPorDia) stateObj.horariosPorDia = {};
-      if (origenSnapshot && !stateObj.horariosPorDia[targetDate]) {
-        stateObj.horariosPorDia[targetDate] = origenSnapshot;
-      } else {
-        ensureHorariosPorDia(stateObj);
-      }
     }
 
     function ensureDayRollover(stateObj) {
@@ -633,11 +621,6 @@
       if (!parsed.horariosPorSede) {
         parsed.horariosPorSede = (fallback && fallback.horariosPorSede) || buildDefaultHorariosPorSede(parsed.horarioGlobal);
       }
-      if (!parsed.horariosPorDia || typeof parsed.horariosPorDia !== 'object') {
-        parsed.horariosPorDia = (fallback && fallback.horariosPorDia && typeof fallback.horariosPorDia === 'object')
-          ? fallback.horariosPorDia
-          : {};
-      }
       parsed._updatedAt = Number(parsed._updatedAt || 0);
       return parsed;
     }
@@ -652,38 +635,38 @@
     }
 
     function applyIncomingState(incomingRaw, sourceLabel = 'Remoto') {
-      const incoming = normalizeSyncedState(incomingRaw, appState);
+      const incoming = normalizeSyncedState(incomingRaw, null);
       if (!incoming) return false;
 
       const currentTs = Number((appState && appState._updatedAt) || 0);
       const incomingTs = Number(incoming._updatedAt || 0);
 
-      // Solo ignorar si el entrante tiene timestamp menor y NO hay diferencia real
-      const diffExists = hasMeaningfulDiff(appState, incoming);
-      if (incomingTs > 0 && currentTs > 0 && incomingTs < currentTs && !diffExists) {
+      // Si ambos tienen timestamp y el entrante es estrictamente más antiguo, ignorar
+      if (incomingTs > 0 && currentTs > 0 && incomingTs < currentTs) {
         return false;
       }
 
+      const diffExists = hasMeaningfulDiff(appState, incoming);
+      // Si el timestamp es igual y no hay cambios reales, no re-renderizar innecesariamente
       if (incomingTs > 0 && incomingTs === currentTs && !diffExists) {
         return false;
       }
-
+      // Si no hay timestamp pero tampoco hay diferencia real, no tocar la vista
       if (!incomingTs && !diffExists) {
         return false;
       }
 
       isApplyingRemoteState = true;
       try {
-        if (!incoming._updatedAt || incomingTs < currentTs) {
-          incoming._updatedAt = Math.max(currentTs + 1, Date.now());
+        // Conserva el timestamp más reciente si el entrante no traía uno mayor
+        if (!incoming._updatedAt || (currentTs > 0 && incoming._updatedAt < currentTs)) {
+          incoming._updatedAt = currentTs || Date.now();
         }
         ensureDayRollover(incoming);
         appState = incoming;
         lastPushedSerialized = JSON.stringify(appState);
         localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
-        lastSyncedAt = new Date().toLocaleTimeString('es-PE', {
-          hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
-        });
+        lastSyncedAt = new Date().toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
         syncStatusText = `Sincronizado (${sourceLabel} ${lastSyncedAt})`;
         updateHeaderBadges();
         if (currentUser) {
@@ -797,7 +780,7 @@
     }
 
     async function pullStateFromCloud(forceApply = false) {
-      if (activeSyncInFlight || activePushInFlight) return false;
+      if (activeSyncInFlight) return false;
       activeSyncInFlight = true;
       const endpoints = getSyncEndpoints();
       try {
@@ -901,8 +884,7 @@
       if (!isApplyingRemoteState) {
         st._updatedAt = Date.now();
       }
-      const serialized = JSON.stringify(st);
-      localStorage.setItem(STORAGE_KEY, serialized);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(st));
       if (!isApplyingRemoteState) {
         if (syncChannel) {
           try {
@@ -954,14 +936,12 @@
 
     function actualizarTablasOperativasAdmin() {
       if (!currentUser || currentUser.perfil !== 'ADMINISTRADOR') return;
-      ensureHorariosPorDia(appState);
       const fresh = buildFreshTablesState({
         aulas: appState.tbl_aulas_permanentes,
         horario: appState.horarioGlobal,
         horariosPorNivel: appState.horariosPorNivel,
         horariosPorSede: appState.horariosPorSede
       });
-      fresh.horariosPorDia = appState.horariosPorDia;
       appState = fresh;
       saveState(appState);
       updateHeaderBadges();
@@ -1189,53 +1169,6 @@
     // =========================================================================
     // 5. AULAS PERMANENTES POR SEDE + CARGA DE ALUMNOS (MANUAL Y DESDE EXCEL)
     // =========================================================================
-    let adminListaPagina = 1;
-    const ADMIN_LISTA_PAGE_SIZE = 25;
-    let adminListaFiltroTexto = '';
-    let adminListaFiltroGrado = '';
-    let adminListaFiltroAula = '';
-
-    function eliminarTodoPorSedeAdmin(codigoSede) {
-      if (!currentUser || currentUser.perfil !== 'ADMINISTRADOR') return;
-      const sedeObj = getSedeConfig(codigoSede);
-      const alumnosAntes = appState.tbl_alumnos.length;
-      const aulasAntes = appState.tbl_aulas_permanentes.length;
-
-      appState.tbl_alumnos = appState.tbl_alumnos.filter(a => a.codigoSede !== codigoSede);
-      appState.tbl_aulas_permanentes = appState.tbl_aulas_permanentes.filter(a => a.codigoSede !== codigoSede);
-      appState.tbl_notificaciones_aula = (appState.tbl_notificaciones_aula || []).filter(n => n.codigoSede !== codigoSede);
-      appState.tbl_salidas_estudiantes = (appState.tbl_salidas_estudiantes || []).filter(s => s.codigoSede !== codigoSede);
-
-      if (editingAulaId && !appState.tbl_aulas_permanentes.some(a => a.idAula === editingAulaId)) {
-        editingAulaId = null;
-      }
-      adminListaFiltroTexto = '';
-adminListaFiltroGrado = '';
-adminListaFiltroAula = '';
-adminListaPagina = 1;
-const fileInputEl = document.getElementById('excelAlumnosInput');
-if (fileInputEl) fileInputEl.value = '';
-renderCurrentTab();
-await syncTableEvent('IMPORT_EXCEL_ALUMNOS', {
-  codigoSede: sedeCode,
-  agregados,
-  fechaDia: appState.fechaOperativa
-});
-
-      const borradosAlumnos = alumnosAntes - appState.tbl_alumnos.length;
-      const borradosAulas = aulasAntes - appState.tbl_aulas_permanentes.length;
-
-      saveState();
-      syncTableEvent('BULK_DELETE_SEDE_RECORDS', {
-        codigoSede,
-        borradosAlumnos,
-        borradosAulas,
-        fechaDia: appState.fechaOperativa
-      });
-      renderCurrentTab();
-      showToast(`Eliminación masiva en ${sedeObj.nombreSede}: ${borradosAlumnos} alumno(s) y ${borradosAulas} aula(s) eliminados.`);
-    }
-
     function eliminarAlumnoSede(codigoAlumno) {
       const sedeCode = getActiveSedeCode();
       const idx = appState.tbl_alumnos.findIndex(a => a.codigoAlumno === codigoAlumno && a.codigoSede === sedeCode);
@@ -1337,83 +1270,10 @@ await syncTableEvent('IMPORT_EXCEL_ALUMNOS', {
       const aulasSede = getAulasPermanentesDeSede(sedeCode);
       const alumnosSede = appState.tbl_alumnos.filter(a => a.codigoSede === sedeCode);
       const aulaEnEdicion = editingAulaId ? aulasSede.find(x => x.idAula === editingAulaId) : null;
-      const isAdmin = currentUser && currentUser.perfil === 'ADMINISTRADOR';
-
-      // Resumen visual por aula (evita renderizar miles de filas pesadas de golpe)
-      const resumenAulasMap = new Map();
-      aulasSede.forEach(au => {
-        resumenAulasMap.set(au.nombreAula, {
-          aula: au.nombreAula,
-          grado: au.grado || 'General',
-          total: 0,
-          presentes: 0,
-          faltas: 0
-        });
-      });
-      alumnosSede.forEach(al => {
-        const key = al.aula || 'Sin Aula';
-        if (!resumenAulasMap.has(key)) {
-          resumenAulasMap.set(key, {
-            aula: key,
-            grado: al.grado || 'General',
-            total: 0,
-            presentes: 0,
-            faltas: 0
-          });
-        }
-        const entry = resumenAulasMap.get(key);
-        entry.total += 1;
-        if (al.asistencia === ASISTENCIA.FALTA) entry.faltas += 1;
-        else entry.presentes += 1;
-      });
-      const resumenAulasArr = Array.from(resumenAulasMap.values());
-
-      const gradosFiltro = Array.from(new Set(alumnosSede.map(a => a.grado).filter(Boolean)));
-      const aulasFiltro = Array.from(new Set([
-        ...aulasSede.map(a => a.nombreAula).filter(Boolean),
-        ...alumnosSede.map(a => a.aula).filter(Boolean)
-      ]));
-
-      const alumnosFiltrados = alumnosSede.filter(a => {
-        if (adminListaFiltroGrado && a.grado !== adminListaFiltroGrado) return false;
-        if (adminListaFiltroAula && a.aula !== adminListaFiltroAula) return false;
-        if (adminListaFiltroTexto) {
-          const q = adminListaFiltroTexto.toLowerCase();
-          const match = String(a.nombreAlumno || '').toLowerCase().includes(q)
-            || String(a.grado || '').toLowerCase().includes(q)
-            || String(a.aula || '').toLowerCase().includes(q);
-          if (!match) return false;
-        }
-        return true;
-      });
-
-      const totalPaginas = Math.max(1, Math.ceil(alumnosFiltrados.length / ADMIN_LISTA_PAGE_SIZE));
-      if (adminListaPagina > totalPaginas) adminListaPagina = totalPaginas;
-      const inicioIdx = (adminListaPagina - 1) * ADMIN_LISTA_PAGE_SIZE;
-      const alumnosPagina = alumnosFiltrados.slice(inicioIdx, inicioIdx + ADMIN_LISTA_PAGE_SIZE);
 
       container.innerHTML = `
         <div class="space-y-6 fade-in">
           ${renderAdminSedeSelectorHtml()}
-
-          ${isAdmin ? `
-            <!-- ELIMINACIÓN MASIVA POR SEDE (SOLO ADMINISTRADOR) -->
-            <div class="bg-rose-50/90 rounded-2xl border border-rose-200 p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <div class="flex items-center gap-2">
-                  <span class="px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase bg-rose-600 text-white">Eliminación Masiva</span>
-                  <h3 class="text-sm font-extrabold text-rose-950">Limpiar todos los registros de ${sedeCfg.nombreSede}</h3>
-                </div>
-                <p class="text-xs text-rose-800 mt-0.5">
-                  Elimina de una sola vez <strong>${alumnosSede.length} alumno(s)</strong>, <strong>${aulasSede.length} aula(s)</strong> y el historial del día de esta sede.
-                </p>
-              </div>
-              <button id="btnEliminarMasivoSede" type="button"
-                class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shadow transition">
-                Eliminar Todo en ${sedeCfg.codigoSede}
-              </button>
-            </div>
-          ` : ''}
 
           <!-- AULAS PERMANENTES DE LA SEDE (SE CREAN UNA VEZ Y PERDURAN TODOS LOS DÍAS) -->
           <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
@@ -1470,70 +1330,32 @@ await syncTableEvent('IMPORT_EXCEL_ALUMNOS', {
               </div>
             </form>
 
-            <div id="aulasPorGradoContainer" class="space-y-3">
-              ${(() => {
-                if (!aulasSede.length) {
-                  return `<p class="text-xs text-slate-400">No hay aulas permanentes creadas en esta sede.</p>`;
-                }
-                const gruposGrado = new Map();
-                aulasSede.forEach(au => {
-                  const gradoKey = (au.grado && String(au.grado).trim()) ? String(au.grado).trim() : 'Sin grado fijo';
-                  if (!gruposGrado.has(gradoKey)) {
-                    gruposGrado.set(gradoKey, []);
-                  }
-                  gruposGrado.get(gradoKey).push(au);
-                });
-
-                return Array.from(gruposGrado.entries()).map(([gradoNombre, listaAulas], idxGrupo) => {
-                  const nivelGrupo = (listaAulas[0] && (listaAulas[0].nivel || getNivelDeGrado(gradoNombre))) || getNivelDeGrado(gradoNombre);
-                  const horGrupo = listaAulas[0] ? resolverHorarioAula(listaAulas[0], sedeCode) : getHorarioDeNivel(nivelGrupo);
-                  const isOpenByDefault = idxGrupo === 0 || gruposGrado.size <= 3;
-                  return `
-                    <div class="rounded-xl border border-slate-200 bg-slate-50/70 overflow-hidden">
-                      <div class="px-4 py-2.5 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
-                        <div class="flex items-center gap-2 flex-wrap">
-                          <span class="text-xs font-extrabold text-slate-900">${gradoNombre}</span>
-                          <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-800">${nivelGrupo}</span>
-                          <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">${listaAulas.length} aula(s)</span>
-                          <span class="text-[11px] font-mono text-emerald-800">Ingreso ${horGrupo.horaIngreso} &bull; Salida ${horGrupo.horaSalida}</span>
-                        </div>
-                        <button type="button" data-toggle-grado-aulas="grado-panel-${idxGrupo}"
-                          class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-[11px]">
-                          ${isOpenByDefault ? 'Ocultar aulas' : 'Ver aulas'}
-                        </button>
-                      </div>
-                      <div id="grado-panel-${idxGrupo}" class="p-3 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 ${isOpenByDefault ? '' : 'hidden'}">
-                        ${listaAulas.map(au => {
-                          const horAula = resolverHorarioAula(au, sedeCode);
-                          return `
-                            <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs shadow-2xs">
-                              <div class="min-w-0">
-                                <span class="font-bold text-slate-900">${au.nombreAula}</span>
-                                <span class="text-[11px] font-semibold text-indigo-700 ml-1">[${horAula.nivel}]</span>
-                                <span class="block text-[10px] font-mono text-emerald-800 truncate">Ingreso ${horAula.horaIngreso} &bull; Salida ${horAula.horaSalida} (${horAula.origen})</span>
-                              </div>
-                              <div class="flex items-center gap-1 shrink-0">
-                                <button type="button" data-edit-aula="${au.idAula}"
-                                  class="px-2 py-0.5 rounded bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-[11px]">
-                                  Editar
-                                </button>
-                                <button type="button" data-del-aula="${au.idAula}"
-                                  class="px-2 py-0.5 rounded bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold text-[11px]">
-                                  Eliminar
-                                </button>
-                              </div>
-                            </div>
-                          `;
-                        }).join('')}
-                      </div>
+            <div class="flex flex-wrap gap-2">
+              ${aulasSede.length ? aulasSede.map(au => {
+                const horAula = resolverHorarioAula(au, sedeCode);
+                return `
+                  <div class="flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs shadow-2xs">
+                    <div>
+                      <span class="font-bold text-slate-900">${au.nombreAula}</span>
+                      <span class="text-[11px] font-semibold text-indigo-700 ml-1">[${horAula.nivel}]</span>
+                      ${au.grado ? `<span class="text-[11px] text-slate-500 ml-1">(${au.grado})</span>` : ''}
+                      <span class="block text-[10px] font-mono text-emerald-800">Ingreso ${horAula.horaIngreso} &bull; Salida ${horAula.horaSalida} (${horAula.origen})</span>
                     </div>
-                  `;
-                }).join('');
-              })()}
+                    <button type="button" data-edit-aula="${au.idAula}"
+                      class="px-2 py-0.5 rounded bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-[11px]">
+                      Editar
+                    </button>
+                    <button type="button" data-del-aula="${au.idAula}"
+                      class="px-2 py-0.5 rounded bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold text-[11px]">
+                      Eliminar
+                    </button>
+                  </div>
+                `;
+              }).join('') : `<p class="text-xs text-slate-400">No hay aulas permanentes creadas en esta sede.</p>`}
             </div>
           </div>
 
-          <!-- CARGA DE ALUMNOS (INDIVIDUAL O DESDE EXCEL) + VISTA VISUAL LIGERA PAGINADA -->
+          <!-- CARGA DE ALUMNOS (INDIVIDUAL O DESDE EXCEL) + LISTA MIGRABLE -->
           <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div class="space-y-4 h-fit">
               <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
@@ -1576,88 +1398,40 @@ await syncTableEvent('IMPORT_EXCEL_ALUMNOS', {
 
               <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
                 <h3 class="text-sm font-extrabold text-slate-900 mb-1">Carga Masiva desde Excel</h3>
-                <p class="text-xs text-slate-500 mb-3">Columnas: <strong>Nombre Alumno</strong>, <strong>Grado</strong> y <strong>Aula</strong>.</p>
+                <p class="text-xs text-slate-500 mb-3">Columnas esperadas: <strong>Nombre Alumno</strong>, <strong>Grado</strong> y <strong>Aula</strong> (la lista cargada puede migrar de un día a otro).</p>
                 <input id="excelAlumnosInput" type="file" accept=".xlsx,.xls,.csv"
                   class="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-emerald-50 file:text-emerald-800 hover:file:bg-emerald-100 cursor-pointer" />
               </div>
             </div>
 
-            <div class="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-4">
-              <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+              <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
                 <div>
-                  <h3 class="text-base font-extrabold text-slate-900">Resumen Visual e Importación — ${sedeCfg.nombreSede}</h3>
-                  <p class="text-xs text-slate-500">Vista ligera por tarjetas de aula y paginación (${ADMIN_LISTA_PAGE_SIZE} por página) para evitar lentitud.</p>
+                  <h3 class="text-base font-extrabold text-slate-900">Lista de Alumnos — ${sedeCfg.nombreSede}</h3>
+                  <p class="text-xs text-slate-500">La misma lista migra al día siguiente con estado <strong>PRESENTE</strong> o puede eliminarse si es necesario.</p>
                 </div>
-                <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-800">${alumnosSede.length} total &bull; ${alumnosFiltrados.length} filtrados</span>
+                <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-700">${alumnosSede.length} alumno(s)</span>
               </div>
 
-              <!-- TARJETAS VISUALES POR AULA (CLICKEABLES PARA FILTRAR) -->
-              <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                ${resumenAulasArr.length ? resumenAulasArr.map(item => {
-                  const pct = item.total > 0 ? Math.round((item.presentes / item.total) * 100) : 0;
-                  const active = adminListaFiltroAula === item.aula;
-                  return `
-                    <button type="button" data-filter-aula-card="${item.aula}"
-                      class="text-left p-3 rounded-xl border transition ${active ? 'border-blue-600 bg-blue-50/80 ring-2 ring-blue-200' : 'border-slate-200 bg-slate-50/60 hover:bg-slate-100/70'}">
-                      <div class="flex items-center justify-between gap-1">
-                        <span class="text-xs font-extrabold text-slate-900 truncate">${item.aula}</span>
-                        <span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-white border border-slate-200 text-slate-700">${item.total}</span>
-                      </div>
-                      <p class="text-[10px] text-slate-500 truncate mt-0.5">${item.grado}</p>
-                      <div class="mt-2 h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
-                        <div class="h-full bg-emerald-600" style="width:${pct}%"></div>
-                      </div>
-                      <div class="flex justify-between text-[10px] font-semibold mt-1">
-                        <span class="text-emerald-700">${item.presentes} pres.</span>
-                        <span class="text-rose-700">${item.faltas} falt.</span>
-                      </div>
-                    </button>
-                  `;
-                }).join('') : `<div class="col-span-full text-xs text-slate-400">Sin aulas o alumnos en esta sede.</div>`}
-              </div>
-
-              <!-- FILTROS LIGEROS -->
-              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                <input id="inpFiltroListaAdmin" type="text" value="${adminListaFiltroTexto}"
-                  placeholder="Buscar alumno, grado o aula..."
-                  class="px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs font-semibold" />
-                <select id="selFiltroGradoAdmin" class="px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs font-semibold">
-                  <option value="">Todos los grados</option>
-                  ${gradosFiltro.map(g => `<option value="${g}" ${adminListaFiltroGrado === g ? 'selected' : ''}>${g}</option>`).join('')}
-                </select>
-                <div class="flex gap-2">
-                  <select id="selFiltroAulaAdmin" class="flex-1 px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs font-semibold">
-                    <option value="">Todas las aulas</option>
-                    ${aulasFiltro.map(au => `<option value="${au}" ${adminListaFiltroAula === au ? 'selected' : ''}>${au}</option>`).join('')}
-                  </select>
-                  ${(adminListaFiltroTexto || adminListaFiltroGrado || adminListaFiltroAula) ? `
-                    <button id="btnResetFiltrosAdmin" type="button" class="px-2.5 py-2 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-bold">
-                      Limpiar
-                    </button>
-                  ` : ''}
-                </div>
-              </div>
-
-              <!-- TABLA PAGINADA -->
               <div class="overflow-x-auto border border-slate-200 rounded-xl">
                 <table class="w-full text-left text-xs">
                   <thead class="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
                     <tr>
-                      <th class="px-3.5 py-2">Nombre Alumno</th>
-                      <th class="px-3.5 py-2">Grado</th>
-                      <th class="px-3.5 py-2">Aula</th>
-                      <th class="px-3.5 py-2">Asistencia</th>
-                      <th class="px-3.5 py-2 text-right">Acción</th>
+                      <th class="px-4 py-2.5">Nombre Alumno</th>
+                      <th class="px-4 py-2.5">Grado</th>
+                      <th class="px-4 py-2.5">Aula</th>
+                      <th class="px-4 py-2.5">Asistencia</th>
+                      <th class="px-4 py-2.5 text-right">Eliminar</th>
                     </tr>
                   </thead>
                   <tbody class="divide-y divide-slate-100">
-                    ${alumnosPagina.length ? alumnosPagina.map(a => `
-                      <tr class="hover:bg-slate-50/70">
-                        <td class="px-3.5 py-2 font-bold text-slate-900">${a.nombreAlumno}</td>
-                        <td class="px-3.5 py-2 text-slate-700">${a.grado}</td>
-                        <td class="px-3.5 py-2 font-semibold text-blue-800">${a.aula}</td>
-                        <td class="px-3.5 py-2">${getAsistenciaBadge(a.asistencia)}</td>
-                        <td class="px-3.5 py-2 text-right">
+                    ${alumnosSede.length ? alumnosSede.map(a => `
+                      <tr>
+                        <td class="px-4 py-2.5 font-bold text-slate-900">${a.nombreAlumno}</td>
+                        <td class="px-4 py-2.5 text-slate-700">${a.grado}</td>
+                        <td class="px-4 py-2.5 font-semibold text-blue-800">${a.aula}</td>
+                        <td class="px-4 py-2.5">${getAsistenciaBadge(a.asistencia)}</td>
+                        <td class="px-4 py-2.5 text-right">
                           <button type="button" data-del-alumno="${a.codigoAlumno}"
                             class="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold text-[11px]">
                             Eliminar
@@ -1666,27 +1440,11 @@ await syncTableEvent('IMPORT_EXCEL_ALUMNOS', {
                       </tr>
                     `).join('') : `
                       <tr>
-                        <td colspan="5" class="px-4 py-7 text-center text-slate-400">No hay registros que coincidan con el filtro.</td>
+                        <td colspan="5" class="px-4 py-8 text-center text-slate-400">No hay alumnos cargados en esta sede.</td>
                       </tr>
                     `}
                   </tbody>
                 </table>
-              </div>
-
-              <!-- CONTROLES DE PAGINACIÓN -->
-              <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
-                <span>Mostrando ${alumnosFiltrados.length ? inicioIdx + 1 : 0}–${Math.min(inicioIdx + ADMIN_LISTA_PAGE_SIZE, alumnosFiltrados.length)} de ${alumnosFiltrados.length}</span>
-                <div class="flex items-center gap-2">
-                  <button id="btnAdminPrevPage" type="button" ${adminListaPagina <= 1 ? 'disabled' : ''}
-                    class="px-3 py-1 rounded-lg border border-slate-300 bg-white font-bold disabled:opacity-40">
-                    Anterior
-                  </button>
-                  <span class="font-mono font-bold">Pág. ${adminListaPagina} / ${totalPaginas}</span>
-                  <button id="btnAdminNextPage" type="button" ${adminListaPagina >= totalPaginas ? 'disabled' : ''}
-                    class="px-3 py-1 rounded-lg border border-slate-300 bg-white font-bold disabled:opacity-40">
-                    Siguiente
-                  </button>
-                </div>
               </div>
             </div>
           </div>
@@ -1751,16 +1509,6 @@ await syncTableEvent('IMPORT_EXCEL_ALUMNOS', {
         });
       }
 
-      container.querySelectorAll('[data-toggle-grado-aulas]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const panelId = btn.dataset.toggleGradoAulas;
-          const panelEl = document.getElementById(panelId);
-          if (!panelEl) return;
-          const isHidden = panelEl.classList.toggle('hidden');
-          btn.textContent = isHidden ? 'Ver aulas' : 'Ocultar aulas';
-        });
-      });
-
       container.querySelectorAll('[data-edit-aula]').forEach(btn => {
         btn.addEventListener('click', () => {
           editingAulaId = btn.dataset.editAula;
@@ -1771,91 +1519,6 @@ await syncTableEvent('IMPORT_EXCEL_ALUMNOS', {
       container.querySelectorAll('[data-del-aula]').forEach(btn => {
         btn.addEventListener('click', () => eliminarAulaPermanenteSede(btn.dataset.delAula));
       });
-
-      const bulkDelBtn = document.getElementById('btnEliminarMasivoSede');
-      if (bulkDelBtn) {
-        bulkDelBtn.addEventListener('click', () => {
-          const ok = window.confirm(
-            `¿Seguro que deseas eliminar TODOS los registros de ${sedeCfg.nombreSede} (${alumnosSede.length} alumnos y ${aulasSede.length} aulas)? Esta acción no se puede deshacer.`
-          );
-          if (ok) {
-            eliminarTodoPorSedeAdmin(sedeCode);
-          }
-        });
-      }
-
-      container.querySelectorAll('[data-filter-aula-card]').forEach(cardBtn => {
-        cardBtn.addEventListener('click', () => {
-          const auName = cardBtn.dataset.filterAulaCard;
-          adminListaFiltroAula = adminListaFiltroAula === auName ? '' : auName;
-          adminListaPagina = 1;
-          renderCurrentTab();
-        });
-      });
-
-      const inpFiltroAdmin = document.getElementById('inpFiltroListaAdmin');
-      if (inpFiltroAdmin) {
-        inpFiltroAdmin.addEventListener('input', e => {
-          adminListaFiltroTexto = e.target.value;
-          adminListaPagina = 1;
-          const pos = e.target.selectionStart;
-          renderCurrentTab();
-          const nextEl = document.getElementById('inpFiltroListaAdmin');
-          if (nextEl) {
-            nextEl.focus();
-            if (typeof pos === 'number') nextEl.setSelectionRange(pos, pos);
-          }
-        });
-      }
-
-      const selGradoAdmin = document.getElementById('selFiltroGradoAdmin');
-      if (selGradoAdmin) {
-        selGradoAdmin.addEventListener('change', e => {
-          adminListaFiltroGrado = e.target.value;
-          adminListaPagina = 1;
-          renderCurrentTab();
-        });
-      }
-
-      const selAulaAdmin = document.getElementById('selFiltroAulaAdmin');
-      if (selAulaAdmin) {
-        selAulaAdmin.addEventListener('change', e => {
-          adminListaFiltroAula = e.target.value;
-          adminListaPagina = 1;
-          renderCurrentTab();
-        });
-      }
-
-      const btnResetAdmin = document.getElementById('btnResetFiltrosAdmin');
-      if (btnResetAdmin) {
-        btnResetAdmin.addEventListener('click', () => {
-          adminListaFiltroTexto = '';
-          adminListaFiltroGrado = '';
-          adminListaFiltroAula = '';
-          adminListaPagina = 1;
-          renderCurrentTab();
-        });
-      }
-
-      const btnPrev = document.getElementById('btnAdminPrevPage');
-      if (btnPrev) {
-        btnPrev.addEventListener('click', () => {
-          if (adminListaPagina > 1) {
-            adminListaPagina -= 1;
-            renderCurrentTab();
-          }
-        });
-      }
-
-      const btnNext = document.getElementById('btnAdminNextPage');
-      if (btnNext) {
-        btnNext.addEventListener('click', () => {
-          if (adminListaPagina < totalPaginas) {
-            adminListaPagina += 1;
-            renderCurrentTab();
-          }
-        });
-      }
 
       container.querySelectorAll('[data-del-alumno]').forEach(btn => {
         btn.addEventListener('click', () => eliminarAlumnoSede(btn.dataset.delAlumno));
@@ -2494,161 +2157,6 @@ await syncTableEvent('IMPORT_EXCEL_ALUMNOS', {
       bindAdminSedeSelector(container);
     }
 
-    function normalizarNivelHorario(rawNivel, gradoFallback = '') {
-      const val = String(rawNivel || '').trim().toLowerCase();
-      if (val.includes('inicial') || val === 'ini' || val === 'i') return 'Inicial';
-      if (val.includes('primaria') || val === 'pri' || val === 'p') return 'Primaria';
-      return getNivelDeGrado(gradoFallback);
-    }
-
-    function normalizarSedeCodigo(rawSede) {
-      const val = String(rawSede || '').trim().toUpperCase();
-      if (!val) return '';
-      if (SEDE_MAP[val]) return val;
-      const prefixMatch = val.match(/^(S\d{2})\b/);
-      if (prefixMatch && SEDE_MAP[prefixMatch[1]]) return prefixMatch[1];
-      const byName = SEDES_Y_GRADOS.find(s =>
-        s.nombreSede.toUpperCase().includes(val) || s.sheetTab.toUpperCase().includes(val)
-      );
-      return byName ? byName.codigoSede : '';
-    }
-
-    function normalizarHoraHHMM(rawHora) {
-      if (rawHora === null || rawHora === undefined || rawHora === '') return '';
-      if (typeof rawHora === 'number' && !isNaN(rawHora)) {
-        const totalMins = Math.round((rawHora % 1) * 24 * 60);
-        const hh = String(Math.floor(totalMins / 60) % 24).padStart(2, '0');
-        const mm = String(totalMins % 60).padStart(2, '0');
-        return `${hh}:${mm}`;
-      }
-      const str = String(rawHora).trim();
-      const match = str.match(/^(\d{1,2}):(\d{2})/);
-      if (match) {
-        const hh = String(Math.min(23, Math.max(0, parseInt(match[1], 10)))).padStart(2, '0');
-        const mm = String(Math.min(59, Math.max(0, parseInt(match[2], 10)))).padStart(2, '0');
-        return `${hh}:${mm}`;
-      }
-      return '';
-    }
-
-    function aplicarHorarioMasivoSedeNivel(codigoSede, nivel, horaIngreso, horaSalida, diasActivos = 'Lunes a Viernes', aulaFiltro = '') {
-      const sedeObj = getSedeConfig(codigoSede);
-      const nivelNorm = normalizarNivelHorario(nivel);
-      const ingNorm = normalizarHoraHHMM(horaIngreso);
-      const salNorm = normalizarHoraHHMM(horaSalida);
-      if (!sedeObj || !ingNorm || !salNorm) return { ok: false, aulasActualizadas: 0 };
-
-      if (!appState.horariosPorSede) {
-        appState.horariosPorSede = buildDefaultHorariosPorSede(appState.horarioGlobal);
-      }
-      const prevSede = appState.horariosPorSede[codigoSede] || {
-        codigoSede: sedeObj.codigoSede,
-        nombreSede: sedeObj.nombreSede,
-        horaInicioSalida: ingNorm,
-        horaFinSalida: salNorm,
-        diasActivos: diasActivos || 'Lunes a Viernes'
-      };
-      const porNivelSede = Object.assign({}, prevSede.porNivel || {});
-      porNivelSede[nivelNorm] = {
-        nivel: nivelNorm,
-        horaIngreso: ingNorm,
-        horaSalida: salNorm,
-        diasActivos: diasActivos || 'Lunes a Viernes'
-      };
-
-      appState.horariosPorSede[codigoSede] = Object.assign({}, prevSede, {
-        codigoSede: sedeObj.codigoSede,
-        nombreSede: sedeObj.nombreSede,
-        horaInicioSalida: ingNorm,
-        horaFinSalida: salNorm,
-        diasActivos: diasActivos || 'Lunes a Viernes',
-        porNivel: porNivelSede,
-        actualizadoEn: getTodayISO()
-      });
-
-      let aulasActualizadas = 0;
-      const aulaTarget = String(aulaFiltro || '').trim().toLowerCase();
-      appState.tbl_aulas_permanentes.forEach(au => {
-        if (au.codigoSede !== codigoSede) return;
-        if (aulaTarget && String(au.nombreAula || '').trim().toLowerCase() !== aulaTarget) return;
-        const nivelAula = au.nivel || getNivelDeGrado(au.grado);
-        if (nivelAula === nivelNorm) {
-          au.nivel = nivelNorm;
-          au.horarioPersonalizado = {
-            horaIngreso: ingNorm,
-            horaSalida: salNorm,
-            diasActivos: diasActivos || 'Lunes a Viernes'
-          };
-          aulasActualizadas++;
-        }
-      });
-
-      return { ok: true, aulasActualizadas, codigoSede, nivel: nivelNorm, horaIngreso: ingNorm, horaSalida: salNorm };
-    }
-
-    function importarHorariosDesdeExcel(file, sedePorDefecto) {
-      if (!file || typeof XLSX === 'undefined') {
-        showToast('No se pudo leer el archivo Excel de horarios.');
-        return;
-      }
-      const reader = new FileReader();
-      reader.onload = evt => {
-        try {
-          const data = new Uint8Array(evt.target.result);
-          const wb = XLSX.read(data, { type: 'array' });
-          const firstSheet = wb.Sheets[wb.SheetNames[0]];
-          const rows = XLSX.utils.sheet_to_json(firstSheet, { defval: '' });
-
-          if (!rows.length) {
-            showToast('El archivo Excel de horarios está vacío.');
-            return;
-          }
-
-          let reglasAplicadas = 0;
-          let totalAulasTocadas = 0;
-
-          rows.forEach(row => {
-            const norm = Object.fromEntries(
-              Object.entries(row).map(([k, v]) => [String(k).trim().toLowerCase(), v])
-            );
-            const rawSede = norm['sede'] || norm['codigosede'] || norm['codigo sede'] || norm['cod_sede'] || sedePorDefecto;
-            const sedeCode = normalizarSedeCodigo(rawSede) || sedePorDefecto;
-            const rawNivel = norm['nivel'] || norm['modalidad'] || norm['grado'] || '';
-            const nivelNorm = normalizarNivelHorario(rawNivel, String(norm['grado'] || ''));
-            const ing = normalizarHoraHHMM(norm['hora ingreso'] || norm['ingreso'] || norm['hora_ingreso'] || norm['inicio'] || norm['horainiciosalida']);
-            const sal = normalizarHoraHHMM(norm['hora salida'] || norm['salida'] || norm['hora_salida'] || norm['fin'] || norm['horafinsalida']);
-            const dias = String(norm['dias'] || norm['días'] || norm['dias activos'] || 'Lunes a Viernes').trim() || 'Lunes a Viernes';
-            const aulaFiltro = String(norm['aula'] || norm['nombre aula'] || '').trim();
-
-            if (!sedeCode || !ing || !sal) return;
-            const res = aplicarHorarioMasivoSedeNivel(sedeCode, nivelNorm, ing, sal, dias, aulaFiltro);
-            if (res.ok) {
-              reglasAplicadas++;
-              totalAulasTocadas += res.aulasActualizadas;
-            }
-          });
-
-          if (!reglasAplicadas) {
-            showToast('No se encontraron filas válidas (Sede, Nivel, Hora Ingreso, Hora Salida).');
-            return;
-          }
-
-          saveState();
-          updateHeaderBadges();
-          syncTableEvent('IMPORT_EXCEL_HORARIOS_SEDE_NIVEL', {
-            reglasAplicadas,
-            totalAulasTocadas,
-            fechaDia: appState.fechaOperativa
-          });
-          renderCurrentTab();
-          showToast(`Carga masiva de horarios: ${reglasAplicadas} regla(s) aplicadas (${totalAulasTocadas} aula(s) actualizadas).`);
-        } catch (_) {
-          showToast('Error al procesar el archivo Excel de horarios.');
-        }
-      };
-      reader.readAsArrayBuffer(file);
-    }
-
     // =========================================================================
     // 7. CONFIGURACIÓN DE HORARIOS (INICIAL, PRIMARIA Y ASIGNACIÓN A AULAS)
     // =========================================================================
@@ -2950,258 +2458,6 @@ await syncTableEvent('IMPORT_EXCEL_ALUMNOS', {
           showToast(`Horario de ${nivelElegido} (${hn.horaIngreso} - ${hn.horaSalida}) asignado a ${aulaObj.nombreAula}.`);
         });
       });
-
-      function ensureHorariosPorDia(stateObj = appState) {
-      if (!stateObj) return {};
-      if (!stateObj.horariosPorDia || typeof stateObj.horariosPorDia !== 'object') {
-        stateObj.horariosPorDia = {};
-      }
-      const fecha = stateObj.fechaOperativa || getTodayISO();
-      if (!stateObj.horariosPorDia[fecha]) {
-        const snapshotSedes = {};
-        const hIni = (stateObj.horariosPorNivel && stateObj.horariosPorNivel.Inicial) || {
-          horaIngreso: '08:30', horaSalida: '13:30', diasActivos: 'Lunes a Viernes'
-        };
-        const hPri = (stateObj.horariosPorNivel && stateObj.horariosPorNivel.Primaria) || {
-          horaIngreso: '07:45', horaSalida: '13:50', diasActivos: 'Lunes a Viernes'
-        };
-        SEDES_Y_GRADOS.forEach(s => {
-          const hs = (stateObj.horariosPorSede && stateObj.horariosPorSede[s.codigoSede]) || {};
-          snapshotSedes[s.codigoSede] = {
-            Inicial: {
-              horaIngreso: hs.horaIngresoInicial || hIni.horaIngreso,
-              horaSalida: hs.horaSalidaInicial || hIni.horaSalida,
-              diasActivos: hs.diasActivos || hIni.diasActivos || 'Lunes a Viernes'
-            },
-            Primaria: {
-              horaIngreso: hs.horaIngresoPrimaria || hs.horaInicioSalida || hPri.horaIngreso,
-              horaSalida: hs.horaSalidaPrimaria || hs.horaFinSalida || hPri.horaSalida,
-              diasActivos: hs.diasActivos || hPri.diasActivos || 'Lunes a Viernes'
-            }
-          };
-        });
-        stateObj.horariosPorDia[fecha] = snapshotSedes;
-      }
-      return stateObj.horariosPorDia;
-    }
-
-    function guardarHorarioEnDiaYSede(fechaISO, codigoSede, nivel, horaIngreso, horaSalida, diasActivos = 'Lunes a Viernes', aulaNombre = '') {
-      const targetFecha = fechaISO || appState.fechaOperativa || getTodayISO();
-      const mapDias = ensureHorariosPorDia(appState);
-      if (!mapDias[targetFecha]) mapDias[targetFecha] = {};
-      if (!mapDias[targetFecha][codigoSede]) mapDias[targetFecha][codigoSede] = {};
-
-      const nivelNorm = normalizarNivelHorario(nivel);
-      const ingNorm = normalizarHoraHHMM(horaIngreso) || horaIngreso;
-      const salNorm = normalizarHoraHHMM(horaSalida) || horaSalida;
-
-      mapDias[targetFecha][codigoSede][nivelNorm] = {
-        horaIngreso: ingNorm,
-        horaSalida: salNorm,
-        diasActivos,
-        actualizadoEn: new Date().toISOString()
-      };
-
-      if (aulaNombre) {
-        if (!mapDias[targetFecha][codigoSede].aulas) {
-          mapDias[targetFecha][codigoSede].aulas = {};
-        }
-        mapDias[targetFecha][codigoSede].aulas[aulaNombre] = {
-          nivel: nivelNorm,
-          horaIngreso: ingNorm,
-          horaSalida: salNorm,
-          diasActivos
-        };
-      }
-
-      if (targetFecha === appState.fechaOperativa) {
-        aplicarHorarioMasivoSedeNivel(codigoSede, nivelNorm, ingNorm, salNorm, diasActivos, aulaNombre);
-      }
-    }
-
-    let fechaHorarioDiaSeleccionada = '';
-
-    function renderHorarioGlobalAdmin(container) {
-      const esTutorPuerta = currentUser && currentUser.perfil === 'TUTOR_PUERTA';
-      const sedeActivaCode = esTutorPuerta ? currentUser.codigoSede : selectedSedeHorarioEdit;
-      const sedeEdit = getSedeConfig(sedeActivaCode);
-
-      if (!appState.horariosPorNivel) {
-        appState.horariosPorNivel = buildDefaultHorariosPorNivel();
-      }
-      const mapDias = ensureHorariosPorDia(appState);
-      if (!fechaHorarioDiaSeleccionada) {
-        fechaHorarioDiaSeleccionada = appState.fechaOperativa;
-      }
-      if (!mapDias[fechaHorarioDiaSeleccionada]) {
-        mapDias[fechaHorarioDiaSeleccionada] = JSON.parse(
-          JSON.stringify(mapDias[appState.fechaOperativa] || {})
-        );
-      }
-      const snapshotDia = mapDias[fechaHorarioDiaSeleccionada] || {};
-
-      const hInicial = getHorarioDeNivel('Inicial');
-      const hPrimaria = getHorarioDeNivel('Primaria');
-      const aulasSede = getAulasPermanentesDeSede(sedeActivaCode);
-
-      container.innerHTML = `
-        <div class="space-y-6 fade-in">
-          <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 class="text-base font-extrabold text-slate-900">Horarios por Sede, Nivel y Día</h2>
-              <p class="text-xs text-slate-500">Cada fecha conserva sus propios horarios registrados sin sobrescribir días anteriores.</p>
-            </div>
-            <div class="flex items-center gap-2">
-              <label for="inpFechaHorarioRegistro" class="text-xs font-bold text-slate-700">Día:</label>
-              <input id="inpFechaHorarioRegistro" type="date" value="${fechaHorarioDiaSeleccionada}"
-                class="px-3 py-1.5 rounded-xl border border-slate-300 bg-slate-50 text-xs font-mono font-bold text-slate-900" />
-            </div>
-          </div>
-
-          <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-            <h3 class="text-base font-extrabold text-slate-900 mb-3">Carga Masiva de Horario por Sede y Nivel (${fechaHorarioDiaSeleccionada})</h3>
-            <form id="cargaMasivaHorarioSedeNivelForm" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 mb-4 p-4 rounded-xl bg-slate-50 border border-slate-200">
-              <div>
-                <label class="block text-[11px] font-bold text-slate-700 mb-1">Sede</label>
-                <select id="masivoHorSede" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold">
-                  ${SEDES_Y_GRADOS.map(s => `<option value="${s.codigoSede}" ${s.codigoSede === sedeActivaCode ? 'selected' : ''}>${s.nombreSede}</option>`).join('')}
-                </select>
-              </div>
-              <div>
-                <label class="block text-[11px] font-bold text-slate-700 mb-1">Nivel</label>
-                <select id="masivoHorNivel" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold">
-                  <option value="Inicial">Inicial</option>
-                  <option value="Primaria" selected>Primaria</option>
-                  <option value="Ambos">Ambos</option>
-                </select>
-              </div>
-              <div>
-                <label class="block text-[11px] font-bold text-slate-700 mb-1">Hora Ingreso</label>
-                <input id="masivoHorIngreso" type="time" required value="${hPrimaria.horaIngreso}"
-                  class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-mono" />
-              </div>
-              <div>
-                <label class="block text-[11px] font-bold text-slate-700 mb-1">Hora Salida</label>
-                <input id="masivoHorSalida" type="time" required value="${hPrimaria.horaSalida}"
-                  class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-mono" />
-              </div>
-              <div>
-                <label class="block text-[11px] font-bold text-slate-700 mb-1">Días</label>
-                <input id="masivoHorDias" type="text" value="Lunes a Viernes"
-                  class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs" />
-              </div>
-              <div class="flex items-end">
-                <button type="submit" class="w-full py-2 px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow">
-                  Guardar en Día
-                </button>
-              </div>
-            </form>
-
-            <div class="overflow-x-auto border border-slate-200 rounded-xl">
-              <table class="w-full text-left text-xs">
-                <thead class="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
-                  <tr>
-                    <th class="px-3 py-2">Fecha</th>
-                    <th class="px-3 py-2">Sede</th>
-                    <th class="px-3 py-2">Inicial</th>
-                    <th class="px-3 py-2">Primaria</th>
-                  </tr>
-                </thead>
-                <tbody class="divide-y divide-slate-100">
-                  ${SEDES_Y_GRADOS.slice(0, 10).map(s => {
-                    const sd = snapshotDia[s.codigoSede] || {};
-                    const ini = sd.Inicial || hInicial;
-                    const pri = sd.Primaria || hPrimaria;
-                    return `
-                      <tr>
-                        <td class="px-3 py-2 font-mono text-slate-600">${fechaHorarioDiaSeleccionada}</td>
-                        <td class="px-3 py-2 font-bold text-slate-900">${s.nombreSede}</td>
-                        <td class="px-3 py-2 font-mono text-amber-900">${ini.horaIngreso} - ${ini.horaSalida}</td>
-                        <td class="px-3 py-2 font-mono text-blue-900">${pri.horaIngreso} - ${pri.horaSalida}</td>
-                      </tr>
-                    `;
-                  }).join('')}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      `;
-
-      document.getElementById('inpFechaHorarioRegistro').addEventListener('change', e => {
-        if (e.target.value) {
-          fechaHorarioDiaSeleccionada = e.target.value;
-          ensureHorariosPorDia(appState);
-          saveState();
-          renderCurrentTab();
-        }
-      });
-
-      document.getElementById('cargaMasivaHorarioSedeNivelForm').addEventListener('submit', e => {
-        e.preventDefault();
-        const sedeElegida = document.getElementById('masivoHorSede').value;
-        const nivelElegido = document.getElementById('masivoHorNivel').value;
-        const ingVal = document.getElementById('masivoHorIngreso').value;
-        const salVal = document.getElementById('masivoHorSalida').value;
-        const diasVal = document.getElementById('masivoHorDias').value.trim() || 'Lunes a Viernes';
-        const niveles = nivelElegido === 'Ambos' ? ['Inicial', 'Primaria'] : [nivelElegido];
-
-        niveles.forEach(nv => {
-          guardarHorarioEnDiaYSede(fechaHorarioDiaSeleccionada, sedeElegida, nv, ingVal, salVal, diasVal);
-        });
-
-        saveState();
-        updateHeaderBadges();
-        syncTableEvent('BULK_HORARIO_SEDE_NIVEL_DIA', {
-          fecha: fechaHorarioDiaSeleccionada,
-          codigoSede: sedeElegida,
-          niveles,
-          horaIngreso: ingVal,
-          horaSalida: salVal
-        });
-        renderCurrentTab();
-        showToast(`Horario ${ingVal}-${salVal} guardado para ${sedeElegida} (${nivelElegido}) el ${fechaHorarioDiaSeleccionada}.`);
-      });
-    }
-
-      const formMasivoHor = document.getElementById('cargaMasivaHorarioSedeNivelForm');
-      if (formMasivoHor) {
-        formMasivoHor.addEventListener('submit', e => {
-          e.preventDefault();
-          const sedeElegida = document.getElementById('masivoHorSede').value;
-          const nivelElegido = document.getElementById('masivoHorNivel').value;
-          const ingVal = document.getElementById('masivoHorIngreso').value;
-          const salVal = document.getElementById('masivoHorSalida').value;
-          const diasVal = document.getElementById('masivoHorDias').value.trim() || 'Lunes a Viernes';
-
-          const res = aplicarHorarioMasivoSedeNivel(sedeElegida, nivelElegido, ingVal, salVal, diasVal);
-          if (!res.ok) {
-            showToast('Ingrese horas de ingreso y salida válidas.');
-            return;
-          }
-          saveState();
-          updateHeaderBadges();
-          syncTableEvent('BULK_HORARIO_SEDE_NIVEL', {
-            codigoSede: sedeElegida,
-            nivel: nivelElegido,
-            horaIngreso: ingVal,
-            horaSalida: salVal,
-            aulasActualizadas: res.aulasActualizadas
-          });
-          renderCurrentTab();
-          showToast(`Horario ${ingVal}-${salVal} aplicado a ${sedeElegida} (${nivelElegido}) en ${res.aulasActualizadas} aula(s).`);
-        });
-      }
-
-      const excelHorInput = document.getElementById('excelHorariosSedeNivelInput');
-      if (excelHorInput) {
-        excelHorInput.addEventListener('change', e => {
-          const f = e.target.files && e.target.files[0];
-          if (f) {
-            importarHorariosDesdeExcel(f, sedeActivaCode);
-          }
-        });
-      }
     }
   </script>
 </body>
