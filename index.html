@@ -633,6 +633,11 @@
       if (!parsed.horariosPorSede) {
         parsed.horariosPorSede = (fallback && fallback.horariosPorSede) || buildDefaultHorariosPorSede(parsed.horarioGlobal);
       }
+      if (!parsed.horariosPorDia || typeof parsed.horariosPorDia !== 'object') {
+        parsed.horariosPorDia = (fallback && fallback.horariosPorDia && typeof fallback.horariosPorDia === 'object')
+          ? fallback.horariosPorDia
+          : {};
+      }
       parsed._updatedAt = Number(parsed._updatedAt || 0);
       return parsed;
     }
@@ -647,38 +652,38 @@
     }
 
     function applyIncomingState(incomingRaw, sourceLabel = 'Remoto') {
-      const incoming = normalizeSyncedState(incomingRaw, null);
+      const incoming = normalizeSyncedState(incomingRaw, appState);
       if (!incoming) return false;
 
       const currentTs = Number((appState && appState._updatedAt) || 0);
       const incomingTs = Number(incoming._updatedAt || 0);
 
-      // Si ambos tienen timestamp y el entrante es estrictamente más antiguo, ignorar
-      if (incomingTs > 0 && currentTs > 0 && incomingTs < currentTs) {
+      // Solo ignorar si el entrante tiene timestamp menor y NO hay diferencia real
+      const diffExists = hasMeaningfulDiff(appState, incoming);
+      if (incomingTs > 0 && currentTs > 0 && incomingTs < currentTs && !diffExists) {
         return false;
       }
 
-      const diffExists = hasMeaningfulDiff(appState, incoming);
-      // Si el timestamp es igual y no hay cambios reales, no re-renderizar innecesariamente
       if (incomingTs > 0 && incomingTs === currentTs && !diffExists) {
         return false;
       }
-      // Si no hay timestamp pero tampoco hay diferencia real, no tocar la vista
+
       if (!incomingTs && !diffExists) {
         return false;
       }
 
       isApplyingRemoteState = true;
       try {
-        // Conserva el timestamp más reciente si el entrante no traía uno mayor
-        if (!incoming._updatedAt || (currentTs > 0 && incoming._updatedAt < currentTs)) {
-          incoming._updatedAt = currentTs || Date.now();
+        if (!incoming._updatedAt || incomingTs < currentTs) {
+          incoming._updatedAt = Math.max(currentTs + 1, Date.now());
         }
         ensureDayRollover(incoming);
         appState = incoming;
         lastPushedSerialized = JSON.stringify(appState);
         localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
-        lastSyncedAt = new Date().toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+        lastSyncedAt = new Date().toLocaleTimeString('es-PE', {
+          hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
+        });
         syncStatusText = `Sincronizado (${sourceLabel} ${lastSyncedAt})`;
         updateHeaderBadges();
         if (currentUser) {
@@ -896,7 +901,8 @@
       if (!isApplyingRemoteState) {
         st._updatedAt = Date.now();
       }
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(st));
+      const serialized = JSON.stringify(st);
+      localStorage.setItem(STORAGE_KEY, serialized);
       if (!isApplyingRemoteState) {
         if (syncChannel) {
           try {
