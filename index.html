@@ -2937,78 +2937,218 @@
         });
       });
 
-      // CARGA MASIVA DE HORARIO POR SEDE Y NIVEL
-      const cargaMasivaCard = document.createElement('div');
-      cargaMasivaCard.className = 'bg-white rounded-2xl border border-slate-200 p-6 shadow-sm mt-6';
-      cargaMasivaCard.innerHTML = `
-        <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
-          <div>
-            <h3 class="text-base font-extrabold text-slate-900">Carga Masiva de Horario por Sede y Nivel</h3>
-            <p class="text-xs text-slate-500">Aplique horarios en lote por sede y nivel (Inicial / Primaria) o impórtelos desde Excel/CSV.</p>
-          </div>
-          <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-800">Sede + Nivel</span>
-        </div>
+      function ensureHorariosPorDia(stateObj = appState) {
+      if (!stateObj) return {};
+      if (!stateObj.horariosPorDia || typeof stateObj.horariosPorDia !== 'object') {
+        stateObj.horariosPorDia = {};
+      }
+      const fecha = stateObj.fechaOperativa || getTodayISO();
+      if (!stateObj.horariosPorDia[fecha]) {
+        const snapshotSedes = {};
+        const hIni = (stateObj.horariosPorNivel && stateObj.horariosPorNivel.Inicial) || {
+          horaIngreso: '08:30', horaSalida: '13:30', diasActivos: 'Lunes a Viernes'
+        };
+        const hPri = (stateObj.horariosPorNivel && stateObj.horariosPorNivel.Primaria) || {
+          horaIngreso: '07:45', horaSalida: '13:50', diasActivos: 'Lunes a Viernes'
+        };
+        SEDES_Y_GRADOS.forEach(s => {
+          const hs = (stateObj.horariosPorSede && stateObj.horariosPorSede[s.codigoSede]) || {};
+          snapshotSedes[s.codigoSede] = {
+            Inicial: {
+              horaIngreso: hs.horaIngresoInicial || hIni.horaIngreso,
+              horaSalida: hs.horaSalidaInicial || hIni.horaSalida,
+              diasActivos: hs.diasActivos || hIni.diasActivos || 'Lunes a Viernes'
+            },
+            Primaria: {
+              horaIngreso: hs.horaIngresoPrimaria || hs.horaInicioSalida || hPri.horaIngreso,
+              horaSalida: hs.horaSalidaPrimaria || hs.horaFinSalida || hPri.horaSalida,
+              diasActivos: hs.diasActivos || hPri.diasActivos || 'Lunes a Viernes'
+            }
+          };
+        });
+        stateObj.horariosPorDia[fecha] = snapshotSedes;
+      }
+      return stateObj.horariosPorDia;
+    }
 
-        <form id="cargaMasivaHorarioSedeNivelForm" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 mb-4 p-4 rounded-xl bg-slate-50 border border-slate-200">
-          <div>
-            <label class="block text-[11px] font-bold text-slate-700 mb-1">Sede</label>
-            <select id="masivoHorSede" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold">
-              ${SEDES_Y_GRADOS.map(s => `<option value="${s.codigoSede}" ${s.codigoSede === sedeActivaCode ? 'selected' : ''}>${s.nombreSede}</option>`).join('')}
-            </select>
-          </div>
-          <div>
-            <label class="block text-[11px] font-bold text-slate-700 mb-1">Nivel</label>
-            <select id="masivoHorNivel" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold">
-              <option value="Inicial">Inicial</option>
-              <option value="Primaria" selected>Primaria</option>
-            </select>
-          </div>
-          <div>
-            <label class="block text-[11px] font-bold text-slate-700 mb-1">Hora Ingreso</label>
-            <input id="masivoHorIngreso" type="time" required value="${hPrimaria.horaIngreso}"
-              class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-mono" />
-          </div>
-          <div>
-            <label class="block text-[11px] font-bold text-slate-700 mb-1">Hora Salida</label>
-            <input id="masivoHorSalida" type="time" required value="${hPrimaria.horaSalida}"
-              class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-mono" />
-          </div>
-          <div>
-            <label class="block text-[11px] font-bold text-slate-700 mb-1">Días</label>
-            <input id="masivoHorDias" type="text" value="Lunes a Viernes"
-              class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs" />
-          </div>
-          <div class="flex items-end">
-            <button type="submit" class="w-full py-2 px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow">
-              Aplicar en Lote
-            </button>
-          </div>
-        </form>
+    function guardarHorarioEnDiaYSede(fechaISO, codigoSede, nivel, horaIngreso, horaSalida, diasActivos = 'Lunes a Viernes', aulaNombre = '') {
+      const targetFecha = fechaISO || appState.fechaOperativa || getTodayISO();
+      const mapDias = ensureHorariosPorDia(appState);
+      if (!mapDias[targetFecha]) mapDias[targetFecha] = {};
+      if (!mapDias[targetFecha][codigoSede]) mapDias[targetFecha][codigoSede] = {};
 
-        <div class="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl border border-dashed border-slate-300 bg-slate-50/60">
-          <div class="text-xs text-slate-600">
-            <span class="font-bold text-slate-800">Importar Excel / CSV:</span>
-            columnas <code class="px-1 py-0.5 rounded bg-slate-200 text-[11px]">Sede</code>,
-            <code class="px-1 py-0.5 rounded bg-slate-200 text-[11px]">Nivel</code>,
-            <code class="px-1 py-0.5 rounded bg-slate-200 text-[11px]">Hora Ingreso</code>,
-            <code class="px-1 py-0.5 rounded bg-slate-200 text-[11px]">Hora Salida</code>.
+      const nivelNorm = normalizarNivelHorario(nivel);
+      const ingNorm = normalizarHoraHHMM(horaIngreso) || horaIngreso;
+      const salNorm = normalizarHoraHHMM(horaSalida) || horaSalida;
+
+      mapDias[targetFecha][codigoSede][nivelNorm] = {
+        horaIngreso: ingNorm,
+        horaSalida: salNorm,
+        diasActivos,
+        actualizadoEn: new Date().toISOString()
+      };
+
+      if (aulaNombre) {
+        if (!mapDias[targetFecha][codigoSede].aulas) {
+          mapDias[targetFecha][codigoSede].aulas = {};
+        }
+        mapDias[targetFecha][codigoSede].aulas[aulaNombre] = {
+          nivel: nivelNorm,
+          horaIngreso: ingNorm,
+          horaSalida: salNorm,
+          diasActivos
+        };
+      }
+
+      if (targetFecha === appState.fechaOperativa) {
+        aplicarHorarioMasivoSedeNivel(codigoSede, nivelNorm, ingNorm, salNorm, diasActivos, aulaNombre);
+      }
+    }
+
+    let fechaHorarioDiaSeleccionada = '';
+
+    function renderHorarioGlobalAdmin(container) {
+      const esTutorPuerta = currentUser && currentUser.perfil === 'TUTOR_PUERTA';
+      const sedeActivaCode = esTutorPuerta ? currentUser.codigoSede : selectedSedeHorarioEdit;
+      const sedeEdit = getSedeConfig(sedeActivaCode);
+
+      if (!appState.horariosPorNivel) {
+        appState.horariosPorNivel = buildDefaultHorariosPorNivel();
+      }
+      const mapDias = ensureHorariosPorDia(appState);
+      if (!fechaHorarioDiaSeleccionada) {
+        fechaHorarioDiaSeleccionada = appState.fechaOperativa;
+      }
+      if (!mapDias[fechaHorarioDiaSeleccionada]) {
+        mapDias[fechaHorarioDiaSeleccionada] = JSON.parse(
+          JSON.stringify(mapDias[appState.fechaOperativa] || {})
+        );
+      }
+      const snapshotDia = mapDias[fechaHorarioDiaSeleccionada] || {};
+
+      const hInicial = getHorarioDeNivel('Inicial');
+      const hPrimaria = getHorarioDeNivel('Primaria');
+      const aulasSede = getAulasPermanentesDeSede(sedeActivaCode);
+
+      container.innerHTML = `
+        <div class="space-y-6 fade-in">
+          <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 class="text-base font-extrabold text-slate-900">Horarios por Sede, Nivel y Día</h2>
+              <p class="text-xs text-slate-500">Cada fecha conserva sus propios horarios registrados sin sobrescribir días anteriores.</p>
+            </div>
+            <div class="flex items-center gap-2">
+              <label for="inpFechaHorarioRegistro" class="text-xs font-bold text-slate-700">Día:</label>
+              <input id="inpFechaHorarioRegistro" type="date" value="${fechaHorarioDiaSeleccionada}"
+                class="px-3 py-1.5 rounded-xl border border-slate-300 bg-slate-50 text-xs font-mono font-bold text-slate-900" />
+            </div>
           </div>
-          <input id="excelHorariosSedeNivelInput" type="file" accept=".xlsx,.xls,.csv"
-            class="text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-indigo-50 file:text-indigo-800 hover:file:bg-indigo-100 cursor-pointer" />
+
+          <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+            <h3 class="text-base font-extrabold text-slate-900 mb-3">Carga Masiva de Horario por Sede y Nivel (${fechaHorarioDiaSeleccionada})</h3>
+            <form id="cargaMasivaHorarioSedeNivelForm" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 mb-4 p-4 rounded-xl bg-slate-50 border border-slate-200">
+              <div>
+                <label class="block text-[11px] font-bold text-slate-700 mb-1">Sede</label>
+                <select id="masivoHorSede" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold">
+                  ${SEDES_Y_GRADOS.map(s => `<option value="${s.codigoSede}" ${s.codigoSede === sedeActivaCode ? 'selected' : ''}>${s.nombreSede}</option>`).join('')}
+                </select>
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-700 mb-1">Nivel</label>
+                <select id="masivoHorNivel" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold">
+                  <option value="Inicial">Inicial</option>
+                  <option value="Primaria" selected>Primaria</option>
+                  <option value="Ambos">Ambos</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-700 mb-1">Hora Ingreso</label>
+                <input id="masivoHorIngreso" type="time" required value="${hPrimaria.horaIngreso}"
+                  class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-mono" />
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-700 mb-1">Hora Salida</label>
+                <input id="masivoHorSalida" type="time" required value="${hPrimaria.horaSalida}"
+                  class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-mono" />
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-700 mb-1">Días</label>
+                <input id="masivoHorDias" type="text" value="Lunes a Viernes"
+                  class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs" />
+              </div>
+              <div class="flex items-end">
+                <button type="submit" class="w-full py-2 px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow">
+                  Guardar en Día
+                </button>
+              </div>
+            </form>
+
+            <div class="overflow-x-auto border border-slate-200 rounded-xl">
+              <table class="w-full text-left text-xs">
+                <thead class="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
+                  <tr>
+                    <th class="px-3 py-2">Fecha</th>
+                    <th class="px-3 py-2">Sede</th>
+                    <th class="px-3 py-2">Inicial</th>
+                    <th class="px-3 py-2">Primaria</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                  ${SEDES_Y_GRADOS.slice(0, 10).map(s => {
+                    const sd = snapshotDia[s.codigoSede] || {};
+                    const ini = sd.Inicial || hInicial;
+                    const pri = sd.Primaria || hPrimaria;
+                    return `
+                      <tr>
+                        <td class="px-3 py-2 font-mono text-slate-600">${fechaHorarioDiaSeleccionada}</td>
+                        <td class="px-3 py-2 font-bold text-slate-900">${s.nombreSede}</td>
+                        <td class="px-3 py-2 font-mono text-amber-900">${ini.horaIngreso} - ${ini.horaSalida}</td>
+                        <td class="px-3 py-2 font-mono text-blue-900">${pri.horaIngreso} - ${pri.horaSalida}</td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
         </div>
       `;
-      container.querySelector('.space-y-6').appendChild(cargaMasivaCard);
 
-      const selMasivoNivel = document.getElementById('masivoHorNivel');
-      const inpMasivoIng = document.getElementById('masivoHorIngreso');
-      const inpMasivoSal = document.getElementById('masivoHorSalida');
-      if (selMasivoNivel && inpMasivoIng && inpMasivoSal) {
-        selMasivoNivel.addEventListener('change', () => {
-          const hn = getHorarioDeNivel(selMasivoNivel.value);
-          inpMasivoIng.value = hn.horaIngreso;
-          inpMasivoSal.value = hn.horaSalida;
+      document.getElementById('inpFechaHorarioRegistro').addEventListener('change', e => {
+        if (e.target.value) {
+          fechaHorarioDiaSeleccionada = e.target.value;
+          ensureHorariosPorDia(appState);
+          saveState();
+          renderCurrentTab();
+        }
+      });
+
+      document.getElementById('cargaMasivaHorarioSedeNivelForm').addEventListener('submit', e => {
+        e.preventDefault();
+        const sedeElegida = document.getElementById('masivoHorSede').value;
+        const nivelElegido = document.getElementById('masivoHorNivel').value;
+        const ingVal = document.getElementById('masivoHorIngreso').value;
+        const salVal = document.getElementById('masivoHorSalida').value;
+        const diasVal = document.getElementById('masivoHorDias').value.trim() || 'Lunes a Viernes';
+        const niveles = nivelElegido === 'Ambos' ? ['Inicial', 'Primaria'] : [nivelElegido];
+
+        niveles.forEach(nv => {
+          guardarHorarioEnDiaYSede(fechaHorarioDiaSeleccionada, sedeElegida, nv, ingVal, salVal, diasVal);
         });
-      }
+
+        saveState();
+        updateHeaderBadges();
+        syncTableEvent('BULK_HORARIO_SEDE_NIVEL_DIA', {
+          fecha: fechaHorarioDiaSeleccionada,
+          codigoSede: sedeElegida,
+          niveles,
+          horaIngreso: ingVal,
+          horaSalida: salVal
+        });
+        renderCurrentTab();
+        showToast(`Horario ${ingVal}-${salVal} guardado para ${sedeElegida} (${nivelElegido}) el ${fechaHorarioDiaSeleccionada}.`);
+      });
+    }
 
       const formMasivoHor = document.getElementById('cargaMasivaHorarioSedeNivelForm');
       if (formMasivoHor) {
