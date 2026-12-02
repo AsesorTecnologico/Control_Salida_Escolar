@@ -668,107 +668,60 @@
       return true;
     }
 
-    async function pushStateToCloud(st, actionName = 'SYNC_STATE', extraPayload = {}) {
-      if (!st || typeof st !== 'object') return false;
-      if (!isApplyingRemoteState) {
-        st._updatedAt = Date.now();
-      }
+    let pushDebounceTimer = null;
 
-      const endpoints = getSyncEndpoints();
-      const payloadStr = JSON.stringify(st);
-      if (payloadStr === lastPushedSerialized && actionName === 'SYNC_STATE') {
-        return true;
-      }
+function pushStateToCloud(st, actionName = 'SYNC_STATE', extraPayload = {}) {
+  if (!st || typeof st !== 'object') return Promise.resolve(false);
+  if (!isApplyingRemoteState) st._updatedAt = Date.now();
 
+  const endpoints = getSyncEndpoints();
+  const payloadStr = JSON.stringify(st);
+  if (payloadStr === lastPushedSerialized && actionName === 'SYNC_STATE') {
+    return Promise.resolve(true);
+  }
+
+  return new Promise(resolve => {
+    clearTimeout(pushDebounceTimer);
+    pushDebounceTimer = setTimeout(async () => {
       syncStatusText = 'Sincronizando...';
       updateHeaderBadges();
 
-      const hasAppsScript = endpoints.some(ep => ep.type === 'apps_script');
-      for (const ep of endpoints) {
-        try {
-          if (ep.type === 'apps_script') {
-            const scriptBody = JSON.stringify(Object.assign({
-              action: actionName,
-              state: st,
-              _updatedAt: st._updatedAt
-            }, extraPayload || {}));
-
-            let verifiedRemote = false;
-            try {
-              const resp = await fetch(ep.pushUrl, {
-                method: 'POST',
-                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-                body: scriptBody
-              });
-              if (resp.ok) {
-                const txt = await resp.text();
-                try {
-                  const parsedResp = JSON.parse(txt);
-                  if (parsedResp && parsedResp.ok === false) {
-                    syncStatusText = `Error Script: ${parsedResp.error || 'revisar Code.gs'}`;
-                    updateHeaderBadges();
-                    return false;
-                  }
-                } catch (_) {}
-                verifiedRemote = true;
-              }
-            } catch (_) {
-              await fetch(ep.pushUrl, {
-                method: 'POST',
-                mode: 'no-cors',
-                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-                body: scriptBody
-              });
-              await new Promise(r => setTimeout(r, 700));
-              try {
-                const checkRes = await fetch(`${ep.pullUrl}?_check=${Date.now()}`, { cache: 'no-store' });
-                if (checkRes.ok) {
-                  const checkTxt = await checkRes.text();
-                  const checkJson = JSON.parse(checkTxt);
-                  const remoteState = (checkJson && checkJson.state) ? checkJson.state : checkJson;
-                  if (remoteState && Number(remoteState._updatedAt || 0) >= Number(st._updatedAt || 0)) {
-                    verifiedRemote = true;
-                  }
-                }
-              } catch (_) {}
-            }
-
-            if (verifiedRemote) {
-              lastPushedSerialized = payloadStr;
-              remoteSyncSource = 'SHEETS';
-              lastSyncedAt = new Date().toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
-              syncStatusText = `Sheets Real OK (${lastSyncedAt})`;
-              updateHeaderBadges();
-              return true;
-            } else {
-              syncStatusText = 'Sin confirmación de Sheets (revisar acceso Web App)';
-              updateHeaderBadges();
-              return false;
-            }
-          }
-
-          if (hasAppsScript) continue;
-
-          const res = await fetch(ep.pushUrl, {
-            method: ep.method || 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: payloadStr
-          });
-          if (res.ok) {
-            lastPushedSerialized = payloadStr;
-            remoteSyncSource = ep.type.toUpperCase();
-            lastSyncedAt = new Date().toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
-            syncStatusText = `Nube ${remoteSyncSource} (${lastSyncedAt})`;
-            updateHeaderBadges();
-            return true;
-          }
-        } catch (_) {}
+      const ep = endpoints.find(x => x.type === 'apps_script') || endpoints[0];
+      if (!ep) {
+        syncStatusText = 'Local OK';
+        updateHeaderBadges();
+        resolve(false);
+        return;
       }
 
-      syncStatusText = 'Local OK (Reintentando...)';
+      try {
+        const bodyData = ep.type === 'apps_script'
+          ? JSON.stringify(Object.assign({ action: actionName, state: st, _updatedAt: st._updatedAt }, extraPayload || {}))
+          : payloadStr;
+
+        const resp = await fetch(ep.pushUrl, {
+          method: ep.method || 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: bodyData
+        });
+
+        if (resp.ok) {
+          lastPushedSerialized = payloadStr;
+          remoteSyncSource = ep.type === 'apps_script' ? 'SHEETS' : ep.type.toUpperCase();
+          lastSyncedAt = new Date().toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+          syncStatusText = `${remoteSyncSource} OK (${lastSyncedAt})`;
+          updateHeaderBadges();
+          resolve(true);
+          return;
+        }
+      } catch (_) {}
+
+      syncStatusText = 'Local OK';
       updateHeaderBadges();
-      return false;
-    }
+      resolve(false);
+    }, 180);
+  });
+}
 
     async function pullStateFromCloud(forceApply = false) {
       if (activeSyncInFlight) return false;
@@ -852,14 +805,16 @@
     }
 
     function startCloudSyncLoop() {
-      if (remoteSyncTimer) clearInterval(remoteSyncTimer);
-      pullStateFromCloud(false);
-      remoteSyncTimer = setInterval(() => {
-        if (document.visibilityState === 'hidden') return;
-        pullStateFromCloud(false);
-      }, 1000);
-    }
-
+  if (remoteSyncTimer) clearInterval(remoteSyncTimer);
+  pullStateFromCloud(false);
+  remoteSyncTimer = setInterval(() => {
+    if (document.visibilityState === 'hidden') return;
+    const activeEl = document.activeElement;
+    const isTyping = activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'SELECT' || activeEl.tagName === 'TEXTAREA');
+    if (isTyping) return;
+    pullStateFromCloud(false);
+  }, 3500);
+}
     window.addEventListener('focus', () => {
       pullStateFromCloud(false);
     });
@@ -2075,17 +2030,17 @@
       });
 
       if (!window.__aulaAutoRefreshTimer) {
-        window.__aulaAutoRefreshTimer = setInterval(() => {
-          if (currentUser && currentUser.perfil === 'TUTOR_AULA' && activeTab === 'aulaModule') {
-            pullStateFromCloud(false).then(changed => {
-              if (changed && currentUser && currentUser.perfil === 'TUTOR_AULA' && activeTab === 'aulaModule') {
-                renderCurrentTab();
-              }
-              syncContinuousAlarmLoop();
-            });
-          }
-        }, 1000);
-      }
+  window.__aulaAutoRefreshTimer = setInterval(() => {
+    if (currentUser && currentUser.perfil === 'TUTOR_AULA' && activeTab === 'aulaModule' && document.visibilityState === 'visible') {
+      pullStateFromCloud(false).then(changed => {
+        if (changed && currentUser && currentUser.perfil === 'TUTOR_AULA' && activeTab === 'aulaModule') {
+          renderCurrentTab();
+        }
+        syncContinuousAlarmLoop();
+      });
+    }
+  }, 3500);
+}
       syncContinuousAlarmLoop();
     }
 
