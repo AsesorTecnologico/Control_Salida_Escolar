@@ -684,61 +684,7 @@
 
     
 
-    function pushStateToCloud(st, actionName = 'SYNC_STATE', extraPayload = {}) {
-      if (!st || typeof st !== 'object') return;
-      ensureStateExtensions(st);
-      if (!isApplyingRemoteState) st._updatedAt = Date.now();
-
-      const endpoints = getSyncEndpoints();
-      const ep = endpoints.find(x => x.type === 'apps_script') || endpoints[0];
-      if (!ep) return;
-
-      pendingCloudAction = {
-        name: actionName || pendingCloudAction.name || 'SYNC_STATE',
-        extra: Object.assign({}, pendingCloudAction.extra, extraPayload || {})
-      };
-
-      clearTimeout(pushDebounceTimer);
-      pushDebounceTimer = setTimeout(() => {
-        const payloadStr = JSON.stringify(st);
-        const act = pendingCloudAction.name;
-        const ext = pendingCloudAction.extra;
-        pendingCloudAction = { name: 'SYNC_STATE', extra: {} };
-
-        const bodyData = ep.type === 'apps_script'
-          ? JSON.stringify(Object.assign({ action: act, state: st, _updatedAt: st._updatedAt }, ext))
-          : payloadStr;
-
-        fetch(ep.pushUrl, {
-          method: ep.method || 'POST',
-          redirect: 'follow',
-          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: bodyData,
-          keepalive: true
-        })
-          .then(resp => {
-            if (!resp.ok) throw new Error('HTTP ' + resp.status);
-            return resp.text();
-          })
-          .then(txt => {
-            try {
-              const j = JSON.parse(txt);
-              if (j && j.ok === false) throw new Error(j.error || 'Error Apps Script');
-            } catch (_) {}
-            lastPushedSerialized = payloadStr;
-          })
-          .catch(() => {
-            fetch(ep.pushUrl, {
-              method: 'POST',
-              mode: 'no-cors',
-              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-              body: bodyData,
-              keepalive: true
-            }).catch(() => {});
-          });
-      }, 100);
-    }
-
+ 
 
 
     window.addEventListener('focus', () => {
@@ -991,6 +937,7 @@
     }
 
     let appState = loadState();
+    startCloudSyncLoop();
     let currentUser = null;
     let activeTab = '';
     let selectedSedeForAdmin = SEDES_Y_GRADOS[0].codigoSede;
@@ -1068,53 +1015,123 @@
       });
     }
 
+
 async function pullStateFromCloud(forceApply = false) {
       if (activeSyncInFlight) return false;
       activeSyncInFlight = true;
       const endpoints = getSyncEndpoints();
       try {
-        const hasAppsScriptPull = endpoints.some(ep => ep.type === 'apps_script');
-        for (const ep of endpoints) {
-          if (hasAppsScriptPull && ep.type !== 'apps_script') continue;
-          try {
-            const sep = ep.pullUrl.includes('?') ? '&' : '?';
-            const res = await fetch(`${ep.pullUrl}${sep}_t=${Date.now()}`, {
-              cache: 'no-store',
-              redirect: 'follow'
-            });
-            if (!res.ok) continue;
+        const ep = endpoints.find(x => x.type === 'apps_script') || endpoints[0];
+        if (!ep) return false;
 
-            const text = await res.text();
-            if (!text || text.trim().startsWith('<')) {
-              syncStatusText = 'Sin acceso público al Web App';
-              continue;
-            }
-            const data = JSON.parse(text);
+        const sep = ep.pullUrl.includes('?') ? '&' : '?';
+        const res = await fetch(`${ep.pullUrl}${sep}_t=${Date.now()}`, {
+          method: 'GET',
+          cache: 'no-store',
+          redirect: 'follow'
+        });
+        if (!res.ok) return false;
 
-            if (data && data.ok === false) continue;
-            const incomingState = (data && data.state && typeof data.state === 'object')
-              ? data.state
-              : (data && Array.isArray(data.tbl_alumnos) ? data : null);
-
-            if (incomingState) {
-              if (data._updatedAt && !incomingState._updatedAt) {
-                incomingState._updatedAt = Number(data._updatedAt);
-              }
-              const applied = applyIncomingState(
-                incomingState,
-                ep.type === 'apps_script' ? 'SHEETS' : ep.type.toUpperCase(),
-                forceApply
-              );
-              lastSyncedAt = getNowHHMM();
-              syncStatusText = `Sincronizado (${lastSyncedAt})`;
-              if (applied) return true;
-            }
-          } catch (_) {}
+        const text = await res.text();
+        if (!text || text.trim().startsWith('<')) {
+          syncStatusText = 'Web App sin acceso público';
+          return false;
         }
+
+        const data = JSON.parse(text);
+        if (!data || data.ok === false) return false;
+
+        const incomingState = (data.state && typeof data.state === 'object')
+          ? data.state
+          : (Array.isArray(data.tbl_alumnos) ? data : null);
+        if (!incomingState) return false;
+
+        if (data._updatedAt) {
+          incomingState._updatedAt = Math.max(
+            Number(incomingState._updatedAt || 0),
+            Number(data._updatedAt || 0)
+          );
+        }
+
+        const applied = applyIncomingState(incomingState, 'SHEETS', forceApply);
+        lastSyncedAt = getNowHHMM();
+        syncStatusText = `Hoja sincronizada (${lastSyncedAt})`;
+        return applied;
+      } catch (_) {
         return false;
       } finally {
         activeSyncInFlight = false;
       }
+    }
+
+    function pushStateToCloud(st, actionName = 'SYNC_STATE', extraPayload = {}) {
+      if (!st || typeof st !== 'object') return;
+      ensureStateExtensions(st);
+      if (!isApplyingRemoteState) {
+        const prevTs = Number(st._updatedAt || 0);
+        const nowTs = Date.now();
+        st._updatedAt = nowTs > prevTs ? nowTs : prevTs + 1;
+      }
+
+      const endpoints = getSyncEndpoints();
+      const ep = endpoints.find(x => x.type === 'apps_script') || endpoints[0];
+      if (!ep) return;
+
+      pendingCloudAction = {
+        name: actionName || pendingCloudAction.name || 'SYNC_STATE',
+        extra: Object.assign({}, pendingCloudAction.extra, extraPayload || {})
+      };
+
+      clearTimeout(pushDebounceTimer);
+      pushDebounceTimer = setTimeout(() => {
+        const payloadStr = JSON.stringify(st);
+        const act = pendingCloudAction.name;
+        const ext = pendingCloudAction.extra;
+        pendingCloudAction = { name: 'SYNC_STATE', extra: {} };
+
+        const bodyData = ep.type === 'apps_script'
+          ? JSON.stringify(Object.assign({
+              action: act,
+              state: st,
+              _updatedAt: st._updatedAt
+            }, ext))
+          : payloadStr;
+
+        fetch(ep.pushUrl, {
+          method: ep.method || 'POST',
+          redirect: 'follow',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: bodyData
+        })
+          .then(async resp => {
+            if (!resp.ok) throw new Error('HTTP ' + resp.status);
+            const txt = await resp.text();
+            if (!txt || txt.trim().startsWith('<')) {
+              throw new Error('Respuesta HTML desde Apps Script');
+            }
+            const parsed = JSON.parse(txt);
+            if (parsed && parsed.ok === false) {
+              throw new Error(parsed.error || 'Error al guardar en hoja');
+            }
+            if (parsed && parsed._updatedAt) {
+              st._updatedAt = Math.max(Number(st._updatedAt || 0), Number(parsed._updatedAt || 0));
+              try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(st));
+              } catch (_) {}
+            }
+            lastPushedSerialized = JSON.stringify(st);
+            lastSyncedAt = getNowHHMM();
+            syncStatusText = `Guardado en hoja (${lastSyncedAt})`;
+          })
+          .catch(() => {
+            fetch(ep.pushUrl, {
+              method: 'POST',
+              mode: 'no-cors',
+              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+              body: bodyData
+            }).catch(() => {});
+          });
+      }, 100);
     }
 
     function startCloudSyncLoop() {
@@ -1123,9 +1140,8 @@ async function pullStateFromCloud(forceApply = false) {
       remoteSyncTimer = setInterval(() => {
         if (document.visibilityState === 'hidden') return;
         pullStateFromCloud(false);
-      }, 4500);
+      }, 4000);
     }
-
 
     function enterApp(acc) {
       currentUser = acc;
@@ -1151,12 +1167,10 @@ async function pullStateFromCloud(forceApply = false) {
       renderTabs(tabs);
       renderCurrentTab();
 
-      // Trae de inmediato el último estado de la nube al entrar desde cualquier dispositivo
       startCloudSyncLoop();
-      setTimeout(() => {
-        if (!activeSyncInFlight) pullStateFromCloud(false);
-      }, 250);
+      pullStateFromCloud(false);
     }
+
 
     function getTabsForRole(perfil) {
       if (perfil === 'TUTOR_PUERTA') {
