@@ -653,7 +653,7 @@
         activeEl.tagName === 'TEXTAREA'
       ));
       const hasSelection = typeof tutorPuertaSelectedIds !== 'undefined' && tutorPuertaSelectedIds.size > 0;
-      const recentTouchOrClick = (Date.now() - lastUserInteractionAt) < 1800;
+      const recentTouchOrClick = (Date.now() - lastUserInteractionAt) < 2500;
       return hasFormFocus || hasSelection || recentTouchOrClick;
     }
 
@@ -680,12 +680,10 @@
         try {
           localStorage.setItem(STORAGE_KEY, lastPushedSerialized);
         } catch (_) {}
-        lastSyncedAt = new Date().toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
-        syncStatusText = `Sincronizado (${sourceLabel} ${lastSyncedAt})`;
         updateHeaderBadges();
         if (currentUser) {
           syncContinuousAlarmLoop();
-          if (forceApply || !isUserActivelyInteracting()) {
+          if (forceApply || (diffExists && !isUserActivelyInteracting())) {
             renderCurrentTab();
           }
         }
@@ -779,9 +777,6 @@
         const ext = pendingCloudAction.extra;
         pendingCloudAction = { name: 'SYNC_STATE', extra: {} };
 
-        syncStatusText = 'Sincronizando...';
-        updateHeaderBadges();
-
         const bodyData = ep.type === 'apps_script'
           ? JSON.stringify(Object.assign({ action: act, state: st, _updatedAt: st._updatedAt }, ext))
           : payloadStr;
@@ -801,16 +796,8 @@
             try {
               const j = JSON.parse(txt);
               if (j && j.ok === false) throw new Error(j.error || 'Error Apps Script');
-            } catch (e) {
-              if (txt && txt.trim().startsWith('<')) {
-                throw new Error('Web App devolvió HTML (revisar acceso Cualquier persona)');
-              }
-            }
+            } catch (_) {}
             lastPushedSerialized = payloadStr;
-            remoteSyncSource = ep.type === 'apps_script' ? 'SHEETS' : ep.type.toUpperCase();
-            lastSyncedAt = new Date().toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
-            syncStatusText = `${remoteSyncSource} OK (${lastSyncedAt})`;
-            updateHeaderBadges();
           })
           .catch(() => {
             fetch(ep.pushUrl, {
@@ -820,9 +807,6 @@
               body: bodyData,
               keepalive: true
             }).catch(() => {});
-            lastSyncedAt = new Date().toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
-            syncStatusText = `SHEETS en cola (${lastSyncedAt})`;
-            updateHeaderBadges();
           });
       }, 100);
     }
@@ -834,7 +818,7 @@
         if (document.visibilityState === 'hidden') return;
         if (isUserActivelyInteracting()) return;
         pullStateFromCloud(false);
-      }, 5000);
+      }, 8000);
     }
 
     window.addEventListener('focus', () => {
@@ -923,7 +907,7 @@
         const hn = appState.horariosPorNivel || buildDefaultHorariosPorNivel();
         const ini = hn.Inicial || { horaIngreso: '08:30', horaSalida: '13:30' };
         const pri = hn.Primaria || { horaIngreso: '07:45', horaSalida: '13:50' };
-        hEl.textContent = `Inicial ${ini.horaIngreso}-${ini.horaSalida} | Primaria ${pri.horaIngreso}-${pri.horaSalida} • Sync: ${syncStatusText}`;
+        hEl.textContent = `Inicial ${ini.horaIngreso}-${ini.horaSalida} | Primaria ${pri.horaIngreso}-${pri.horaSalida}`;
       }
     }
 
@@ -2055,18 +2039,19 @@
         btn.addEventListener('click', () => terminarProcesoSalida(btn.dataset.terminarAula));
       });
 
-      if (!window.__aulaAutoRefreshTimer) {
-        window.__aulaAutoRefreshTimer = setInterval(() => {
-          if (currentUser && currentUser.perfil === 'TUTOR_AULA' && activeTab === 'aulaModule') {
-            pullStateFromCloud(false).then(changed => {
-              if (changed && currentUser && currentUser.perfil === 'TUTOR_AULA' && activeTab === 'aulaModule') {
-                renderCurrentTab();
-              }
-              syncContinuousAlarmLoop();
-            });
-          }
-        }, 1000);
+      if (window.__aulaAutoRefreshTimer) {
+        clearInterval(window.__aulaAutoRefreshTimer);
+        window.__aulaAutoRefreshTimer = null;
       }
+      window.__aulaAutoRefreshTimer = setInterval(() => {
+        if (!currentUser || currentUser.perfil !== 'TUTOR_AULA' || activeTab !== 'aulaModule') return;
+        if (document.visibilityState === 'hidden' || isUserActivelyInteracting()) return;
+        pullStateFromCloud(false).then(() => {
+          if (currentUser && currentUser.perfil === 'TUTOR_AULA' && activeTab === 'aulaModule') {
+            syncContinuousAlarmLoop();
+          }
+        });
+      }, 8000);
       syncContinuousAlarmLoop();
     }
 
