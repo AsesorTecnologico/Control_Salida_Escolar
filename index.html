@@ -668,59 +668,65 @@
       return true;
     }
 
-    let pushDebounceTimer = null;
-
-function pushStateToCloud(st, actionName = 'SYNC_STATE', extraPayload = {}) {
-  if (!st || typeof st !== 'object') return Promise.resolve(false);
+    function pushStateToCloud(st, actionName = 'SYNC_STATE', extraPayload = {}) {
+  if (!st || typeof st !== 'object') return;
   if (!isApplyingRemoteState) st._updatedAt = Date.now();
 
   const endpoints = getSyncEndpoints();
-  const payloadStr = JSON.stringify(st);
-  if (payloadStr === lastPushedSerialized && actionName === 'SYNC_STATE') {
-    return Promise.resolve(true);
-  }
+  const ep = endpoints.find(x => x.type === 'apps_script') || endpoints[0];
+  if (!ep) return;
 
-  return new Promise(resolve => {
-    clearTimeout(pushDebounceTimer);
-    pushDebounceTimer = setTimeout(async () => {
-      syncStatusText = 'Sincronizando...';
-      updateHeaderBadges();
+  pendingCloudAction = {
+    name: actionName || pendingCloudAction.name || 'SYNC_STATE',
+    extra: Object.assign({}, pendingCloudAction.extra, extraPayload || {})
+  };
 
-      const ep = endpoints.find(x => x.type === 'apps_script') || endpoints[0];
-      if (!ep) {
-        syncStatusText = 'Local OK';
+  clearTimeout(pushDebounceTimer);
+  pushDebounceTimer = setTimeout(() => {
+    const payloadStr = JSON.stringify(st);
+    if (payloadStr === lastPushedSerialized && pendingCloudAction.name === 'SYNC_STATE') {
+      return;
+    }
+
+    const act = pendingCloudAction.name;
+    const ext = pendingCloudAction.extra;
+    pendingCloudAction = { name: 'SYNC_STATE', extra: {} };
+
+    syncStatusText = 'Sincronizando...';
+    updateHeaderBadges();
+
+    const bodyData = ep.type === 'apps_script'
+      ? JSON.stringify(Object.assign({ action: act, state: st, _updatedAt: st._updatedAt }, ext))
+      : payloadStr;
+
+    fetch(ep.pushUrl, {
+      method: ep.method || 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: bodyData,
+      keepalive: true
+    })
+      .then(resp => {
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        lastPushedSerialized = payloadStr;
+        remoteSyncSource = ep.type === 'apps_script' ? 'SHEETS' : ep.type.toUpperCase();
+        lastSyncedAt = new Date().toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+        syncStatusText = `${remoteSyncSource} OK (${lastSyncedAt})`;
         updateHeaderBadges();
-        resolve(false);
-        return;
-      }
-
-      try {
-        const bodyData = ep.type === 'apps_script'
-          ? JSON.stringify(Object.assign({ action: actionName, state: st, _updatedAt: st._updatedAt }, extraPayload || {}))
-          : payloadStr;
-
-        const resp = await fetch(ep.pushUrl, {
-          method: ep.method || 'POST',
+      })
+      .catch(() => {
+        // Reintento silencioso en segundo plano con no-cors para no frenar el proceso
+        fetch(ep.pushUrl, {
+          method: 'POST',
+          mode: 'no-cors',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: bodyData
-        });
-
-        if (resp.ok) {
-          lastPushedSerialized = payloadStr;
-          remoteSyncSource = ep.type === 'apps_script' ? 'SHEETS' : ep.type.toUpperCase();
-          lastSyncedAt = new Date().toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
-          syncStatusText = `${remoteSyncSource} OK (${lastSyncedAt})`;
-          updateHeaderBadges();
-          resolve(true);
-          return;
-        }
-      } catch (_) {}
-
-      syncStatusText = 'Local OK';
-      updateHeaderBadges();
-      resolve(false);
-    }, 180);
-  });
+          body: bodyData,
+          keepalive: true
+        }).catch(() => {});
+        lastSyncedAt = new Date().toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+        syncStatusText = `Local rápido (${lastSyncedAt})`;
+        updateHeaderBadges();
+      });
+  }, 120);
 }
 
     async function pullStateFromCloud(forceApply = false) {
@@ -810,11 +816,16 @@ function pushStateToCloud(st, actionName = 'SYNC_STATE', extraPayload = {}) {
   remoteSyncTimer = setInterval(() => {
     if (document.visibilityState === 'hidden') return;
     const activeEl = document.activeElement;
-    const isTyping = activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'SELECT' || activeEl.tagName === 'TEXTAREA');
-    if (isTyping) return;
+    const isInteracting = activeEl && (
+      activeEl.tagName === 'INPUT' ||
+      activeEl.tagName === 'SELECT' ||
+      activeEl.tagName === 'TEXTAREA'
+    );
+    if (isInteracting) return;
     pullStateFromCloud(false);
-  }, 3500);
+  }, 4000);
 }
+
     window.addEventListener('focus', () => {
       pullStateFromCloud(false);
     });
@@ -826,20 +837,25 @@ function pushStateToCloud(st, actionName = 'SYNC_STATE', extraPayload = {}) {
     });
 
     function saveState(st = appState, actionName = 'SYNC_STATE', extraPayload = {}) {
-      if (!st || typeof st !== 'object') return;
-      if (!isApplyingRemoteState) {
-        st._updatedAt = Date.now();
-      }
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(st));
-      if (!isApplyingRemoteState) {
-        if (syncChannel) {
-          try {
-            syncChannel.postMessage({ type: 'STATE_UPDATED', state: st });
-          } catch (_) {}
-        }
-        pushStateToCloud(st, actionName, extraPayload);
-      }
+  if (!st || typeof st !== 'object') return;
+  ensureStateExtensions(st);
+  if (!isApplyingRemoteState) {
+    st._updatedAt = Date.now();
+  }
+  const serialized = JSON.stringify(st);
+  try {
+    localStorage.setItem(STORAGE_KEY, serialized);
+  } catch (_) {}
+
+  if (!isApplyingRemoteState) {
+    if (syncChannel) {
+      try {
+        syncChannel.postMessage({ type: 'STATE_UPDATED', state: st });
+      } catch (_) {}
     }
+    pushStateToCloud(st, actionName, extraPayload);
+  }
+}
 
     window.addEventListener('storage', e => {
       if (e.key === STORAGE_KEY && e.newValue) {
@@ -858,17 +874,9 @@ function pushStateToCloud(st, actionName = 'SYNC_STATE', extraPayload = {}) {
       };
     }
 
-    async function syncTableEvent(action, payload = {}) {
-      if (!appState || typeof appState !== 'object') return;
-      appState._updatedAt = Date.now();
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
-      if (syncChannel) {
-        try {
-          syncChannel.postMessage({ type: 'STATE_UPDATED', state: appState });
-        } catch (_) {}
-      }
-      await pushStateToCloud(appState, action, payload);
-    }
+    function syncTableEvent(action, payload = {}) {
+  saveState(appState, action, payload);
+}
 
     function migrarAlumnosSiguienteDiaManual() {
       const siguienteFecha = getNextDayISO(appState.fechaOperativa);
@@ -1021,22 +1029,23 @@ function pushStateToCloud(st, actionName = 'SYNC_STATE', extraPayload = {}) {
     }
 
     function getTabsForRole(perfil) {
-      if (perfil === 'TUTOR_PUERTA') {
-        return [
-          { id: 'tutorFlow', label: 'Flujo Puerta y Procesos (Sede)' }
-        ];
-      }
-      if (perfil === 'TUTOR_AULA') {
-        return [
-          { id: 'aulaModule', label: 'Módulo Tutor de Aula (Sede)' }
-        ];
-      }
-      return [
-        { id: 'cargaAlumnos', label: 'Carga de Alumnos y Aulas (Por Sede)' },
-        { id: 'processBySede', label: 'Tabla de Procesos (Por Sede)' },
-        { id: 'horarioGlobal', label: 'Horario Global (Todas las Sedes)' }
-      ];
-    }
+  if (perfil === 'TUTOR_PUERTA') {
+    return [
+      { id: 'tutorFlow', label: 'Flujo Puerta y Procesos (Sede)' }
+    ];
+  }
+  if (perfil === 'TUTOR_AULA') {
+    return [
+      { id: 'aulaModule', label: 'Módulo Tutor de Aula (Sede)' }
+    ];
+  }
+  return [
+    { id: 'cargaAlumnos', label: 'Carga de Alumnos y Aulas (Por Sede)' },
+    { id: 'processBySede', label: 'Tabla de Procesos (Por Sede)' },
+    { id: 'horarioGlobal', label: 'Horario Global (Todas las Sedes)' },
+    { id: 'perfilesProgramaciones', label: 'Perfiles y Programaciones Tutor' }
+  ];
+}
 
     function renderTabs(tabs) {
       const box = document.getElementById('navTabsContainer');
@@ -1083,6 +1092,10 @@ function pushStateToCloud(st, actionName = 'SYNC_STATE', extraPayload = {}) {
         stopContinuousAlarmLoop();
         return renderHorarioGlobalAdmin(container);
       }
+      if (activeTab === 'perfilesProgramaciones') {
+  stopContinuousAlarmLoop();
+  return renderPerfilesYProgramacionesAdmin(container);
+}
       stopContinuousAlarmLoop();
       return renderCargaAlumnosYAulasPorSede(container);
     }
@@ -2030,17 +2043,17 @@ function pushStateToCloud(st, actionName = 'SYNC_STATE', extraPayload = {}) {
       });
 
       if (!window.__aulaAutoRefreshTimer) {
-  window.__aulaAutoRefreshTimer = setInterval(() => {
-    if (currentUser && currentUser.perfil === 'TUTOR_AULA' && activeTab === 'aulaModule' && document.visibilityState === 'visible') {
-      pullStateFromCloud(false).then(changed => {
-        if (changed && currentUser && currentUser.perfil === 'TUTOR_AULA' && activeTab === 'aulaModule') {
-          renderCurrentTab();
-        }
-        syncContinuousAlarmLoop();
-      });
-    }
-  }, 3500);
-}
+        window.__aulaAutoRefreshTimer = setInterval(() => {
+          if (currentUser && currentUser.perfil === 'TUTOR_AULA' && activeTab === 'aulaModule') {
+            pullStateFromCloud(false).then(changed => {
+              if (changed && currentUser && currentUser.perfil === 'TUTOR_AULA' && activeTab === 'aulaModule') {
+                renderCurrentTab();
+              }
+              syncContinuousAlarmLoop();
+            });
+          }
+        }, 1000);
+      }
       syncContinuousAlarmLoop();
     }
 
@@ -2405,6 +2418,301 @@ function pushStateToCloud(st, actionName = 'SYNC_STATE', extraPayload = {}) {
         });
       });
     }
+
+    let selectedSedePerfilesAdmin = SEDES_Y_GRADOS[0].codigoSede;
+
+function renderPerfilesYProgramacionesAdmin(container) {
+  ensureStateExtensions(appState);
+  const sedeCode = selectedSedePerfilesAdmin;
+  const sedeCfg = getSedeConfig(sedeCode);
+  const aulasSede = getAulasPermanentesDeSede(sedeCode);
+  const perfilesSede = appState.accessProfiles.filter(p => p.codigoSede === sedeCode);
+  const tutoresSede = perfilesSede.filter(p => p.perfil === 'TUTOR_AULA' || p.perfil === 'TUTOR_PUERTA');
+  const programacionesSede = appState.tbl_programaciones_tutor.filter(pr => pr.codigoSede === sedeCode);
+
+  container.innerHTML = `
+    <div class="space-y-6 fade-in">
+      <!-- SELECTOR DE SEDE -->
+      <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <span class="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">Administración de Perfiles y Programaciones</span>
+          <span class="text-xs text-slate-600">Configurando <strong>${sedeCfg.nombreSede}</strong> — cambios aplicados al instante sin retrasos.</span>
+        </div>
+        <select id="selSedePerfilesAdmin" class="px-3.5 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs font-bold text-slate-900">
+          ${SEDES_Y_GRADOS.map(s => `<option value="${s.codigoSede}" ${s.codigoSede === sedeCode ? 'selected' : ''}>${s.nombreSede}</option>`).join('')}
+        </select>
+      </div>
+
+      <!-- 1. CREAR PERFIL ASOCIADO A SEDE Y AULA(S) -->
+      <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <div>
+            <h2 class="text-base font-extrabold text-slate-900">Crear Perfil por Sede y Aula — ${sedeCfg.nombreSede}</h2>
+            <p class="text-xs text-slate-500">Asocie el usuario a esta sede y seleccione una o varias aulas permanentes.</p>
+          </div>
+          <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-blue-100 text-blue-800">${perfilesSede.length} perfil(es) en sede</span>
+        </div>
+
+        <form id="crearPerfilSedeAulaForm" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3 mb-5 p-4 rounded-xl bg-slate-50 border border-slate-200">
+          <div>
+            <label class="block text-[11px] font-bold text-slate-700 mb-1">Nombre Completo</label>
+            <input id="inpPerfNombre" type="text" required placeholder="Ej. Prof. Carla Quispe"
+              class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-700 mb-1">Usuario</label>
+            <input id="inpPerfUsuario" type="text" required placeholder="Ej. aula.s01.102"
+              class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-700 mb-1">Contraseña</label>
+            <input id="inpPerfClave" type="text" required value="Aula2026!"
+              class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-mono" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-700 mb-1">Rol / Perfil</label>
+            <select id="inpPerfRol" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold">
+              <option value="TUTOR_AULA">Tutor Aula</option>
+              <option value="TUTOR_PUERTA">Tutor Puerta</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-700 mb-1">Aulas Asociadas (múltiple)</label>
+            <select id="inpPerfAulas" multiple size="3"
+              class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold">
+              ${aulasSede.length
+                ? aulasSede.map(a => `<option value="${a.nombreAula}">${a.nombreAula}${a.grado ? ` (${a.grado})` : ''}</option>`).join('')
+                : `<option value="Aula General">Aula General</option>`}
+            </select>
+          </div>
+          <div class="md:col-span-2 lg:col-span-5 flex justify-end">
+            <button type="submit" class="px-4 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold shadow">
+              Crear y Guardar Perfil
+            </button>
+          </div>
+        </form>
+
+        <div class="overflow-x-auto border border-slate-200 rounded-xl">
+          <table class="w-full text-left text-xs">
+            <thead class="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
+              <tr>
+                <th class="px-3 py-2.5">Usuario</th>
+                <th class="px-3 py-2.5">Nombre</th>
+                <th class="px-3 py-2.5">Perfil</th>
+                <th class="px-3 py-2.5">Aulas Asociadas</th>
+                <th class="px-3 py-2.5">Estado</th>
+                <th class="px-3 py-2.5 text-right">Acciones</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100">
+              ${perfilesSede.map(p => `
+                <tr>
+                  <td class="px-3 py-2.5 font-mono font-bold text-slate-900">${p.usuario}</td>
+                  <td class="px-3 py-2.5 text-slate-800">${p.nombre}</td>
+                  <td class="px-3 py-2.5 font-semibold text-indigo-800">${p.perfil}</td>
+                  <td class="px-3 py-2.5 text-slate-700">${(p.aulasAsignadas && p.aulasAsignadas.length) ? p.aulasAsignadas.join(', ') : 'Todas las aulas de la sede'}</td>
+                  <td class="px-3 py-2.5">
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${p.estado === 'ACTIVO' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-700'}">${p.estado}</span>
+                  </td>
+                  <td class="px-3 py-2.5 text-right space-x-1.5 whitespace-nowrap">
+                    <button type="button" data-toggle-perf="${p.codigoPerfil}" class="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-[11px]">
+                      ${p.estado === 'ACTIVO' ? 'Desactivar' : 'Activar'}
+                    </button>
+                    <button type="button" data-del-perf="${p.codigoPerfil}" class="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold text-[11px]">
+                      Eliminar
+                    </button>
+                  </td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- 2. MÚLTIPLES PROGRAMACIONES POR TUTOR -->
+      <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <div>
+            <h2 class="text-base font-extrabold text-slate-900">Programaciones por Tutor — ${sedeCfg.nombreSede}</h2>
+            <p class="text-xs text-slate-500">Registre más de una programación para un mismo tutor (distinta aula, turno, días o franja horaria).</p>
+          </div>
+          <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-indigo-100 text-indigo-800">${programacionesSede.length} programación(es)</span>
+        </div>
+
+        <form id="progTutorForm" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 mb-5 p-4 rounded-xl bg-slate-50 border border-slate-200">
+          <div>
+            <label class="block text-[11px] font-bold text-slate-700 mb-1">Tutor</label>
+            <select id="selProgTutor" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold">
+              ${tutoresSede.map(t => `<option value="${t.usuario}">${t.nombre} (${t.usuario})</option>`).join('')}
+            </select>
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-700 mb-1">Aula</label>
+            <select id="selProgAula" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold">
+              ${aulasSede.length
+                ? aulasSede.map(a => `<option value="${a.nombreAula}">${a.nombreAula}</option>`).join('')
+                : `<option value="Aula General">Aula General</option>`}
+            </select>
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-700 mb-1">Días / Turno</label>
+            <input id="inpProgDias" type="text" required value="Lun-Mié-Vie • Turno Mañana"
+              class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-700 mb-1">Hora Ingreso</label>
+            <input id="inpProgIngreso" type="time" required value="07:45"
+              class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-mono" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-700 mb-1">Hora Salida</label>
+            <input id="inpProgSalida" type="time" required value="13:50"
+              class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-mono" />
+          </div>
+          <div class="flex items-end">
+            <button type="submit" class="w-full py-2 px-3 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-bold shadow">
+              Agregar Programación
+            </button>
+          </div>
+        </form>
+
+        <div class="overflow-x-auto border border-slate-200 rounded-xl">
+          <table class="w-full text-left text-xs">
+            <thead class="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
+              <tr>
+                <th class="px-3 py-2.5">Tutor</th>
+                <th class="px-3 py-2.5">Aula</th>
+                <th class="px-3 py-2.5">Días / Turno</th>
+                <th class="px-3 py-2.5">Horario</th>
+                <th class="px-3 py-2.5 text-right">Eliminar</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100">
+              ${programacionesSede.length ? programacionesSede.map(pr => `
+                <tr>
+                  <td class="px-3 py-2.5 font-bold text-slate-900">${pr.nombreTutor} <span class="text-[11px] font-mono text-slate-500">(${pr.usuarioTutor})</span></td>
+                  <td class="px-3 py-2.5 font-semibold text-blue-800">${pr.aula}</td>
+                  <td class="px-3 py-2.5 text-slate-700">${pr.diasTurno}</td>
+                  <td class="px-3 py-2.5 font-mono font-bold text-emerald-800">${pr.horaIngreso} - ${pr.horaSalida}</td>
+                  <td class="px-3 py-2.5 text-right">
+                    <button type="button" data-del-prog="${pr.idProgramacion}" class="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold text-[11px]">
+                      Eliminar
+                    </button>
+                  </td>
+                </tr>
+              `).join('') : `
+                <tr>
+                  <td colspan="5" class="px-4 py-6 text-center text-slate-400">No hay programaciones adicionales registradas para los tutores de esta sede.</td>
+                </tr>
+              `}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  `;
+
+  document.getElementById('selSedePerfilesAdmin').addEventListener('change', e => {
+    selectedSedePerfilesAdmin = e.target.value;
+    renderCurrentTab();
+  });
+
+  document.getElementById('crearPerfilSedeAulaForm').addEventListener('submit', e => {
+    e.preventDefault();
+    const nombre = document.getElementById('inpPerfNombre').value.trim();
+    const usuario = document.getElementById('inpPerfUsuario').value.trim().toLowerCase();
+    const clave = document.getElementById('inpPerfClave').value;
+    const perfil = document.getElementById('inpPerfRol').value;
+    const selAulas = Array.from(document.getElementById('inpPerfAulas').selectedOptions).map(o => o.value);
+    if (!nombre || !usuario || !clave) return;
+
+    const existingIdx = appState.accessProfiles.findIndex(p => p.usuario.toLowerCase() === usuario);
+    const nuevoPerfil = {
+      codigoPerfil: existingIdx >= 0 ? appState.accessProfiles[existingIdx].codigoPerfil : `PERF-${sedeCode}-${Date.now().toString().slice(-4)}`,
+      usuario,
+      clave,
+      perfil,
+      nombre,
+      codigoSede: sedeCode,
+      nombreSede: sedeCfg.nombreSede,
+      aulasAsignadas: selAulas,
+      estado: 'ACTIVO'
+    };
+
+    if (existingIdx >= 0) {
+      appState.accessProfiles[existingIdx] = nuevoPerfil;
+    } else {
+      appState.accessProfiles.push(nuevoPerfil);
+    }
+
+    saveState(appState, 'UPSERT_PERFIL_SEDE_AULA', { perfil: nuevoPerfil });
+    renderCurrentTab();
+    showToast(`Perfil "${usuario}" guardado para ${sedeCfg.nombreSede}.`);
+  });
+
+  container.querySelectorAll('[data-toggle-perf]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const perf = appState.accessProfiles.find(p => p.codigoPerfil === btn.dataset.togglePerf);
+      if (!perf) return;
+      perf.estado = perf.estado === 'ACTIVO' ? 'INACTIVO' : 'ACTIVO';
+      saveState(appState, 'TOGGLE_PERFIL', { codigoPerfil: perf.codigoPerfil, estado: perf.estado });
+      renderCurrentTab();
+      showToast(`Perfil ${perf.usuario} marcado como ${perf.estado}.`);
+    });
+  });
+
+  container.querySelectorAll('[data-del-perf]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const idx = appState.accessProfiles.findIndex(p => p.codigoPerfil === btn.dataset.delPerf);
+      if (idx === -1) return;
+      const borrado = appState.accessProfiles[idx];
+      appState.accessProfiles.splice(idx, 1);
+      saveState(appState, 'DELETE_PERFIL', { codigoPerfil: borrado.codigoPerfil, usuario: borrado.usuario });
+      renderCurrentTab();
+      showToast(`Perfil ${borrado.usuario} eliminado.`);
+    });
+  });
+
+  document.getElementById('progTutorForm').addEventListener('submit', e => {
+    e.preventDefault();
+    const usuarioTutor = document.getElementById('selProgTutor').value;
+    const tutorObj = appState.accessProfiles.find(p => p.usuario === usuarioTutor);
+    const aula = document.getElementById('selProgAula').value;
+    const diasTurno = document.getElementById('inpProgDias').value.trim();
+    const horaIngreso = document.getElementById('inpProgIngreso').value;
+    const horaSalida = document.getElementById('inpProgSalida').value;
+    if (!usuarioTutor || !aula || !diasTurno || !horaIngreso || !horaSalida) return;
+
+    const prog = {
+      idProgramacion: `PRG-${sedeCode}-${Date.now().toString().slice(-5)}`,
+      codigoSede: sedeCode,
+      nombreSede: sedeCfg.nombreSede,
+      usuarioTutor,
+      nombreTutor: tutorObj ? tutorObj.nombre : usuarioTutor,
+      aula,
+      diasTurno,
+      horaIngreso,
+      horaSalida
+    };
+
+    appState.tbl_programaciones_tutor.unshift(prog);
+    saveState(appState, 'ADD_PROGRAMACION_TUTOR', { programacion: prog });
+    renderCurrentTab();
+    showToast(`Programación agregada para ${prog.nombreTutor} en ${aula}.`);
+  });
+
+  container.querySelectorAll('[data-del-prog]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const idx = appState.tbl_programaciones_tutor.findIndex(pr => pr.idProgramacion === btn.dataset.delProg);
+      if (idx === -1) return;
+      const elim = appState.tbl_programaciones_tutor[idx];
+      appState.tbl_programaciones_tutor.splice(idx, 1);
+      saveState(appState, 'DELETE_PROGRAMACION_TUTOR', { idProgramacion: elim.idProgramacion });
+      renderCurrentTab();
+      showToast('Programación eliminada.');
+    });
+  });
+}
   </script>
 </body>
 </html>
