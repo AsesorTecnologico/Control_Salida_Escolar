@@ -85,15 +85,9 @@
   <div id="toastBox" class="fixed bottom-5 right-5 z-50 hidden max-w-sm px-4 py-3 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-xl border border-slate-700"></div>
 
   <script>
-    // =========================================================================
-    // 1. SEDES, GRADOS DISPONIBLES Y PERFILES DE ACCESO POR SEDE
-    // =========================================================================
     const STORAGE_KEY = 'aulasalida_smart_flow_v15';
     const SYNC_CHANNEL_NAME = 'aulasalida_smart_sync_v15';
     const DEFAULT_SYNC_BUCKET_ID = 'aulasalida_smart_sede_sync_2026_v1';
-    // Editor Apps Script: https://script.google.com/u/0/home/projects/16XxLcY6erXba6kZULeaqC7bvV3pXXK1A99qSwlNN9O2alv7HpDmkwTSH/edit
-    // Hoja vinculada en Code.gs: 1J4cZu3AJS0SrXTFDPc1i75Y3bWVwp3x1SKRURxgLQg0
-    // Pega aquí la URL de implementación (Web App) que termina en /exec:
     const APPS_SCRIPT_WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbwyqqKyHX8T0AmODEl4XYqGD3Xp8jNERGA4v88iu9jcS_l7HhsjqJE7-F-VL08FYUIt9w/exec';
 
     const syncChannel = (typeof BroadcastChannel !== 'undefined')
@@ -255,9 +249,6 @@
       window.__toastTimer = setTimeout(() => box.classList.add('hidden'), 3800);
     }
 
-    // =========================================================================
-    // 2. ALARMA SONORA Y VISUAL PERSISTENTE HASTA INDICAR "A PUERTA"
-    // =========================================================================
     let audioCtxInstance = null;
     let alarmIntervalId = null;
 
@@ -342,9 +333,6 @@
       }
     }
 
-    // =========================================================================
-    // 3. ESTADO DIARIO, AULAS PERMANENTES, HORARIOS POR SEDE Y MIGRACIÓN
-    // =========================================================================
     function buildDefaultHorariosPorNivel() {
       return {
         Inicial: {
@@ -498,8 +486,6 @@
       };
     }
 
-    // Conserva las aulas permanentes, el horario global y la lista de alumnos;
-    // cada día todos los alumnos se activan como PRESENTE y se reinician los estados diarios.
     function migrarListaAlumnosParaSiguienteDia(stateObj, nuevaFecha) {
       const targetDate = nuevaFecha || getNextDayISO(stateObj.fechaOperativa);
       stateObj.tbl_alumnos = stateObj.tbl_alumnos.map(a => ({
@@ -639,23 +625,53 @@
     }
 
     let lastUserInteractionAt = 0;
-    ['pointerdown', 'keydown', 'focusin'].forEach(evtName => {
+    let pendingRemoteRender = false;
+    ['pointerdown', 'keydown', 'focusin', 'input', 'change'].forEach(evtName => {
       document.addEventListener(evtName, () => {
         lastUserInteractionAt = Date.now();
       }, true);
     });
+
+    function hasAnyActiveSelection() {
+      if (typeof tutorPuertaSelectedIds !== 'undefined' && tutorPuertaSelectedIds.size > 0) return true;
+      const perfSelect = document.getElementById('inpPerfAulas');
+      if (perfSelect && perfSelect.selectedOptions && perfSelect.selectedOptions.length > 0) return true;
+      const sel = window.getSelection ? window.getSelection() : null;
+      if (sel && sel.toString && sel.toString().trim().length > 0) return true;
+      return false;
+    }
+
+    function hasTypedFormValues() {
+      const ids = [
+        'inpNombreAula', 'inpNombreAlumno', 'inpBuscarApellidoPuerta',
+        'inpPerfNombre', 'inpPerfUsuario', 'inpProgDias'
+      ];
+      return ids.some(id => {
+        const el = document.getElementById(id);
+        return !!(el && typeof el.value === 'string' && el.value.trim().length > 0);
+      });
+    }
 
     function isUserActivelyInteracting() {
       const activeEl = document.activeElement;
       const hasFormFocus = !!(activeEl && (
         activeEl.tagName === 'INPUT' ||
         activeEl.tagName === 'SELECT' ||
-        activeEl.tagName === 'TEXTAREA'
+        activeEl.tagName === 'TEXTAREA' ||
+        activeEl.isContentEditable
       ));
-      const hasSelection = typeof tutorPuertaSelectedIds !== 'undefined' && tutorPuertaSelectedIds.size > 0;
-      const recentTouchOrClick = (Date.now() - lastUserInteractionAt) < 2500;
-      return hasFormFocus || hasSelection || recentTouchOrClick;
+      const recentTouchOrClick = (Date.now() - lastUserInteractionAt) < 12000;
+      return hasFormFocus || hasAnyActiveSelection() || hasTypedFormValues() || recentTouchOrClick;
     }
+
+    function flushPendingRemoteRenderIfIdle() {
+      if (!pendingRemoteRender || !currentUser) return;
+      if (document.visibilityState === 'hidden' || isUserActivelyInteracting()) return;
+      pendingRemoteRender = false;
+      renderCurrentTab();
+    }
+
+    setInterval(flushPendingRemoteRenderIfIdle, 2000);
 
     function applyIncomingState(incomingRaw, sourceLabel = 'Remoto', forceApply = false) {
       const incoming = normalizeSyncedState(incomingRaw, null);
@@ -683,8 +699,16 @@
         updateHeaderBadges();
         if (currentUser) {
           syncContinuousAlarmLoop();
-          if (forceApply || (diffExists && !isUserActivelyInteracting())) {
+          if (forceApply) {
+            pendingRemoteRender = false;
             renderCurrentTab();
+          } else if (diffExists) {
+            if (!isUserActivelyInteracting()) {
+              pendingRemoteRender = false;
+              renderCurrentTab();
+            } else {
+              pendingRemoteRender = true;
+            }
           }
         }
       } finally {
@@ -818,15 +842,17 @@
         if (document.visibilityState === 'hidden') return;
         if (isUserActivelyInteracting()) return;
         pullStateFromCloud(false);
-      }, 8000);
+      }, 15000);
     }
 
     window.addEventListener('focus', () => {
-      pullStateFromCloud(false);
+      if (!isUserActivelyInteracting()) {
+        pullStateFromCloud(false);
+      }
     });
 
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'visible' && !isUserActivelyInteracting()) {
         pullStateFromCloud(false);
       }
     });
@@ -930,9 +956,6 @@
       return appState.tbl_aulas_permanentes.filter(a => a.codigoSede === sedeCode);
     }
 
-    // =========================================================================
-    // 4. AUTENTICACIÓN POR SEDE Y PERFIL
-    // =========================================================================
     document.getElementById('loginForm').addEventListener('submit', e => {
       e.preventDefault();
       const selectedSede = document.getElementById('loginSede').value;
@@ -1024,23 +1047,23 @@
     }
 
     function getTabsForRole(perfil) {
-  if (perfil === 'TUTOR_PUERTA') {
-    return [
-      { id: 'tutorFlow', label: 'Flujo Puerta y Procesos (Sede)' }
-    ];
-  }
-  if (perfil === 'TUTOR_AULA') {
-    return [
-      { id: 'aulaModule', label: 'Módulo Tutor de Aula (Sede)' }
-    ];
-  }
-  return [
-    { id: 'cargaAlumnos', label: 'Carga de Alumnos y Aulas (Por Sede)' },
-    { id: 'processBySede', label: 'Tabla de Procesos (Por Sede)' },
-    { id: 'horarioGlobal', label: 'Horario Global (Todas las Sedes)' },
-    { id: 'perfilesProgramaciones', label: 'Perfiles y Programaciones Tutor' }
-  ];
-}
+      if (perfil === 'TUTOR_PUERTA') {
+        return [
+          { id: 'tutorFlow', label: 'Flujo Puerta y Procesos (Sede)' }
+        ];
+      }
+      if (perfil === 'TUTOR_AULA') {
+        return [
+          { id: 'aulaModule', label: 'Módulo Tutor de Aula (Sede)' }
+        ];
+      }
+      return [
+        { id: 'cargaAlumnos', label: 'Carga de Alumnos y Aulas (Por Sede)' },
+        { id: 'processBySede', label: 'Tabla de Procesos (Por Sede)' },
+        { id: 'horarioGlobal', label: 'Horario Global (Todas las Sedes)' },
+        { id: 'perfilesProgramaciones', label: 'Perfiles y Programaciones Tutor' }
+      ];
+    }
 
     function renderTabs(tabs) {
       const box = document.getElementById('navTabsContainer');
@@ -1062,7 +1085,7 @@
       });
     }
 
-   function renderCurrentTab() {
+    function renderCurrentTab() {
       ensureDayRollover(appState);
       updateHeaderBadges();
       const container = document.getElementById('mainContent');
@@ -1122,9 +1145,6 @@
       });
     }
 
-    // =========================================================================
-    // 5. AULAS PERMANENTES POR SEDE + CARGA DE ALUMNOS (MANUAL Y DESDE EXCEL)
-    // =========================================================================
     function eliminarAlumnoSede(codigoAlumno) {
       const sedeCode = getActiveSedeCode();
       const idx = appState.tbl_alumnos.findIndex(a => a.codigoAlumno === codigoAlumno && a.codigoSede === sedeCode);
@@ -1231,7 +1251,6 @@
         <div class="space-y-6 fade-in">
           ${renderAdminSedeSelectorHtml()}
 
-          <!-- AULAS PERMANENTES DE LA SEDE (SE CREAN UNA VEZ Y PERDURAN TODOS LOS DÍAS) -->
           <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
             <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
               <div>
@@ -1311,7 +1330,6 @@
             </div>
           </div>
 
-          <!-- CARGA DE ALUMNOS (INDIVIDUAL O DESDE EXCEL) + LISTA MIGRABLE -->
           <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div class="space-y-4 h-fit">
               <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
@@ -1522,10 +1540,6 @@
       }
     }
 
-    // =========================================================================
-    // 6. FLUJO: TUTOR PUERTA NOTIFICA -> ALARMA ACTIVA HASTA "VA A LA PUERTA" ->
-    //    TERMINA PROCESO
-    // =========================================================================
     function getAsistenciaBadge(asistencia) {
       if (asistencia === ASISTENCIA.FALTA) {
         return `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800">FALTA</span>`;
@@ -1546,7 +1560,6 @@
       return `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">PENDIENTE</span>`;
     }
 
-    // Tutor de puerta notifica a uno o varios alumnos: activa alarma persistente hasta indicar "Va a la puerta"
     function tutorPuertaNotificarAlumnos(codigosAlumnos) {
       const ids = Array.isArray(codigosAlumnos) ? codigosAlumnos : [codigosAlumnos];
       const hora = getNowHHMM();
@@ -1601,7 +1614,6 @@
       showToast(`${st.nombreAlumno} marcado como ${st.asistencia}.`);
     }
 
-    // La alarma NO se desactiva hasta que se indique que el alumno o los alumnos van a la puerta
     function tutorAulaIndicarVanAPuerta(codigosAlumnos) {
       const ids = Array.isArray(codigosAlumnos) ? codigosAlumnos : [codigosAlumnos];
       const hora = getNowHHMM();
@@ -1657,7 +1669,6 @@
       const q = (query || '').trim().toLowerCase();
       if (!q) return true;
       const partes = String(nombreCompleto || '').toLowerCase().split(/\s+/).filter(Boolean);
-      // Coincide si el texto coincide con cualquier palabra del nombre/apellido (priorizando apellidos/palabras completas o prefijos)
       return partes.some(p => p.includes(q)) || String(nombreCompleto || '').toLowerCase().includes(q);
     }
 
@@ -1684,7 +1695,6 @@
         return true;
       });
 
-      // Mantener solo IDs válidos de la sede
       const validIds = new Set(alumnosSede.map(a => a.codigoAlumno));
       Array.from(tutorPuertaSelectedIds).forEach(id => {
         if (!validIds.has(id)) tutorPuertaSelectedIds.delete(id);
@@ -1721,7 +1731,6 @@
               </div>
             </div>
 
-            <!-- FILTROS POR GRADO, AULA Y APELLIDO -->
             <div class="mb-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 items-center">
               <select id="selFiltroGradoPuerta"
                 class="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600">
@@ -1865,6 +1874,18 @@
         });
       }
 
+      const syncPuertaSelectionCounters = () => {
+        const count = tutorPuertaSelectedIds.size;
+        const badge = container.querySelector('.bg-indigo-50.text-indigo-800');
+        if (badge) badge.textContent = `${count} seleccionado(s)`;
+        const btn = document.getElementById('notificarSeleccionadosBtn');
+        if (btn) btn.textContent = `Notificar Seleccionados a Aula (${count})`;
+        container.querySelectorAll('input[name="chkAlumnoPuerta"]').forEach(item => {
+          const row = item.closest('tr');
+          if (row) row.classList.toggle('bg-blue-50/70', item.checked);
+        });
+      };
+
       container.querySelectorAll('input[name="chkAlumnoPuerta"]').forEach(chk => {
         chk.addEventListener('change', () => {
           if (chk.checked) {
@@ -1872,7 +1893,7 @@
           } else {
             tutorPuertaSelectedIds.delete(chk.value);
           }
-          renderCurrentTab();
+          syncPuertaSelectionCounters();
         });
       });
 
@@ -1880,13 +1901,16 @@
       if (chkTodos) {
         chkTodos.addEventListener('change', () => {
           elegiblesFiltrados.forEach(a => {
+            const box = container.querySelector(`input[name="chkAlumnoPuerta"][value="${a.codigoAlumno}"]`);
             if (chkTodos.checked) {
               tutorPuertaSelectedIds.add(a.codigoAlumno);
+              if (box) box.checked = true;
             } else {
               tutorPuertaSelectedIds.delete(a.codigoAlumno);
+              if (box) box.checked = false;
             }
           });
-          renderCurrentTab();
+          syncPuertaSelectionCounters();
         });
       }
 
@@ -2051,7 +2075,7 @@
             syncContinuousAlarmLoop();
           }
         });
-      }, 8000);
+      }, 15000);
       syncContinuousAlarmLoop();
     }
 
@@ -2114,9 +2138,6 @@
       bindAdminSedeSelector(container);
     }
 
-    // =========================================================================
-    // 7. CONFIGURACIÓN DE HORARIOS (INICIAL, PRIMARIA Y ASIGNACIÓN A AULAS)
-    // =========================================================================
     let selectedSedeHorarioEdit = SEDES_Y_GRADOS[0].codigoSede;
 
     function eliminarHorarioDeSede(codigoSede) {
@@ -2154,7 +2175,6 @@
 
       container.innerHTML = `
         <div class="space-y-6 fade-in">
-          <!-- HORARIOS POR NIVEL: INICIAL (8:30 - 13:30) Y PRIMARIA (7:45 - 13:50) -->
           <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
             <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
               <div class="flex items-center justify-between gap-2 mb-3">
@@ -2211,7 +2231,6 @@
             </div>
           </div>
 
-          <!-- ASIGNACIÓN DE HORARIO A AULAS -->
           <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
             <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
               <div>
@@ -2419,298 +2438,295 @@
 
     let selectedSedePerfilesAdmin = SEDES_Y_GRADOS[0].codigoSede;
 
-function renderPerfilesYProgramacionesAdmin(container) {
-  ensureStateExtensions(appState);
-  const sedeCode = selectedSedePerfilesAdmin;
-  const sedeCfg = getSedeConfig(sedeCode);
-  const aulasSede = getAulasPermanentesDeSede(sedeCode);
-  const perfilesSede = appState.accessProfiles.filter(p => p.codigoSede === sedeCode);
-  const tutoresSede = perfilesSede.filter(p => p.perfil === 'TUTOR_AULA' || p.perfil === 'TUTOR_PUERTA');
-  const programacionesSede = appState.tbl_programaciones_tutor.filter(pr => pr.codigoSede === sedeCode);
+    function renderPerfilesYProgramacionesAdmin(container) {
+      ensureStateExtensions(appState);
+      const sedeCode = selectedSedePerfilesAdmin;
+      const sedeCfg = getSedeConfig(sedeCode);
+      const aulasSede = getAulasPermanentesDeSede(sedeCode);
+      const perfilesSede = appState.accessProfiles.filter(p => p.codigoSede === sedeCode);
+      const tutoresSede = perfilesSede.filter(p => p.perfil === 'TUTOR_AULA' || p.perfil === 'TUTOR_PUERTA');
+      const programacionesSede = appState.tbl_programaciones_tutor.filter(pr => pr.codigoSede === sedeCode);
 
-  container.innerHTML = `
-    <div class="space-y-6 fade-in">
-      <!-- SELECTOR DE SEDE -->
-      <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <span class="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">Administración de Perfiles y Programaciones</span>
-          <span class="text-xs text-slate-600">Configurando <strong>${sedeCfg.nombreSede}</strong> — cambios aplicados al instante sin retrasos.</span>
-        </div>
-        <select id="selSedePerfilesAdmin" class="px-3.5 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs font-bold text-slate-900">
-          ${SEDES_Y_GRADOS.map(s => `<option value="${s.codigoSede}" ${s.codigoSede === sedeCode ? 'selected' : ''}>${s.nombreSede}</option>`).join('')}
-        </select>
-      </div>
-
-      <!-- 1. CREAR PERFIL ASOCIADO A SEDE Y AULA(S) -->
-      <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-        <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
-          <div>
-            <h2 class="text-base font-extrabold text-slate-900">Crear Perfil por Sede y Aula — ${sedeCfg.nombreSede}</h2>
-            <p class="text-xs text-slate-500">Asocie el usuario a esta sede y seleccione una o varias aulas permanentes.</p>
-          </div>
-          <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-blue-100 text-blue-800">${perfilesSede.length} perfil(es) en sede</span>
-        </div>
-
-        <form id="crearPerfilSedeAulaForm" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3 mb-5 p-4 rounded-xl bg-slate-50 border border-slate-200">
-          <div>
-            <label class="block text-[11px] font-bold text-slate-700 mb-1">Nombre Completo</label>
-            <input id="inpPerfNombre" type="text" required placeholder="Ej. Prof. Carla Quispe"
-              class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs" />
-          </div>
-          <div>
-            <label class="block text-[11px] font-bold text-slate-700 mb-1">Usuario</label>
-            <input id="inpPerfUsuario" type="text" required placeholder="Ej. aula.s01.102"
-              class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs" />
-          </div>
-          <div>
-            <label class="block text-[11px] font-bold text-slate-700 mb-1">Contraseña</label>
-            <input id="inpPerfClave" type="text" required value="Aula2026!"
-              class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-mono" />
-          </div>
-          <div>
-            <label class="block text-[11px] font-bold text-slate-700 mb-1">Rol / Perfil</label>
-            <select id="inpPerfRol" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold">
-              <option value="TUTOR_AULA">Tutor Aula</option>
-              <option value="TUTOR_PUERTA">Tutor Puerta</option>
+      container.innerHTML = `
+        <div class="space-y-6 fade-in">
+          <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <span class="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">Administración de Perfiles y Programaciones</span>
+              <span class="text-xs text-slate-600">Configurando <strong>${sedeCfg.nombreSede}</strong> — cambios aplicados al instante sin retrasos.</span>
+            </div>
+            <select id="selSedePerfilesAdmin" class="px-3.5 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs font-bold text-slate-900">
+              ${SEDES_Y_GRADOS.map(s => `<option value="${s.codigoSede}" ${s.codigoSede === sedeCode ? 'selected' : ''}>${s.nombreSede}</option>`).join('')}
             </select>
           </div>
-          <div>
-            <label class="block text-[11px] font-bold text-slate-700 mb-1">Aulas Asociadas (múltiple)</label>
-            <select id="inpPerfAulas" multiple size="3"
-              class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold">
-              ${aulasSede.length
-                ? aulasSede.map(a => `<option value="${a.nombreAula}">${a.nombreAula}${a.grado ? ` (${a.grado})` : ''}</option>`).join('')
-                : `<option value="Aula General">Aula General</option>`}
-            </select>
-          </div>
-          <div class="md:col-span-2 lg:col-span-5 flex justify-end">
-            <button type="submit" class="px-4 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold shadow">
-              Crear y Guardar Perfil
-            </button>
-          </div>
-        </form>
 
-        <div class="overflow-x-auto border border-slate-200 rounded-xl">
-          <table class="w-full text-left text-xs">
-            <thead class="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
-              <tr>
-                <th class="px-3 py-2.5">Usuario</th>
-                <th class="px-3 py-2.5">Nombre</th>
-                <th class="px-3 py-2.5">Perfil</th>
-                <th class="px-3 py-2.5">Aulas Asociadas</th>
-                <th class="px-3 py-2.5">Estado</th>
-                <th class="px-3 py-2.5 text-right">Acciones</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-slate-100">
-              ${perfilesSede.map(p => `
-                <tr>
-                  <td class="px-3 py-2.5 font-mono font-bold text-slate-900">${p.usuario}</td>
-                  <td class="px-3 py-2.5 text-slate-800">${p.nombre}</td>
-                  <td class="px-3 py-2.5 font-semibold text-indigo-800">${p.perfil}</td>
-                  <td class="px-3 py-2.5 text-slate-700">${(p.aulasAsignadas && p.aulasAsignadas.length) ? p.aulasAsignadas.join(', ') : 'Todas las aulas de la sede'}</td>
-                  <td class="px-3 py-2.5">
-                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${p.estado === 'ACTIVO' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-700'}">${p.estado}</span>
-                  </td>
-                  <td class="px-3 py-2.5 text-right space-x-1.5 whitespace-nowrap">
-                    <button type="button" data-toggle-perf="${p.codigoPerfil}" class="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-[11px]">
-                      ${p.estado === 'ACTIVO' ? 'Desactivar' : 'Activar'}
-                    </button>
-                    <button type="button" data-del-perf="${p.codigoPerfil}" class="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold text-[11px]">
-                      Eliminar
-                    </button>
-                  </td>
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>
+          <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <div>
+                <h2 class="text-base font-extrabold text-slate-900">Crear Perfil por Sede y Aula — ${sedeCfg.nombreSede}</h2>
+                <p class="text-xs text-slate-500">Asocie el usuario a esta sede y seleccione una o varias aulas permanentes.</p>
+              </div>
+              <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-blue-100 text-blue-800">${perfilesSede.length} perfil(es) en sede</span>
+            </div>
+
+            <form id="crearPerfilSedeAulaForm" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3 mb-5 p-4 rounded-xl bg-slate-50 border border-slate-200">
+              <div>
+                <label class="block text-[11px] font-bold text-slate-700 mb-1">Nombre Completo</label>
+                <input id="inpPerfNombre" type="text" required placeholder="Ej. Prof. Carla Quispe"
+                  class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs" />
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-700 mb-1">Usuario</label>
+                <input id="inpPerfUsuario" type="text" required placeholder="Ej. aula.s01.102"
+                  class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs" />
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-700 mb-1">Contraseña</label>
+                <input id="inpPerfClave" type="text" required value="Aula2026!"
+                  class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-mono" />
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-700 mb-1">Rol / Perfil</label>
+                <select id="inpPerfRol" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold">
+                  <option value="TUTOR_AULA">Tutor Aula</option>
+                  <option value="TUTOR_PUERTA">Tutor Puerta</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-700 mb-1">Aulas Asociadas (múltiple)</label>
+                <select id="inpPerfAulas" multiple size="3"
+                  class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold">
+                  ${aulasSede.length
+                    ? aulasSede.map(a => `<option value="${a.nombreAula}">${a.nombreAula}${a.grado ? ` (${a.grado})` : ''}</option>`).join('')
+                    : `<option value="Aula General">Aula General</option>`}
+                </select>
+              </div>
+              <div class="md:col-span-2 lg:col-span-5 flex justify-end">
+                <button type="submit" class="px-4 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold shadow">
+                  Crear y Guardar Perfil
+                </button>
+              </div>
+            </form>
+
+            <div class="overflow-x-auto border border-slate-200 rounded-xl">
+              <table class="w-full text-left text-xs">
+                <thead class="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
+                  <tr>
+                    <th class="px-3 py-2.5">Usuario</th>
+                    <th class="px-3 py-2.5">Nombre</th>
+                    <th class="px-3 py-2.5">Perfil</th>
+                    <th class="px-3 py-2.5">Aulas Asociadas</th>
+                    <th class="px-3 py-2.5">Estado</th>
+                    <th class="px-3 py-2.5 text-right">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                  ${perfilesSede.map(p => `
+                    <tr>
+                      <td class="px-3 py-2.5 font-mono font-bold text-slate-900">${p.usuario}</td>
+                      <td class="px-3 py-2.5 text-slate-800">${p.nombre}</td>
+                      <td class="px-3 py-2.5 font-semibold text-indigo-800">${p.perfil}</td>
+                      <td class="px-3 py-2.5 text-slate-700">${(p.aulasAsignadas && p.aulasAsignadas.length) ? p.aulasAsignadas.join(', ') : 'Todas las aulas de la sede'}</td>
+                      <td class="px-3 py-2.5">
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${p.estado === 'ACTIVO' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-700'}">${p.estado}</span>
+                      </td>
+                      <td class="px-3 py-2.5 text-right space-x-1.5 whitespace-nowrap">
+                        <button type="button" data-toggle-perf="${p.codigoPerfil}" class="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-[11px]">
+                          ${p.estado === 'ACTIVO' ? 'Desactivar' : 'Activar'}
+                        </button>
+                        <button type="button" data-del-perf="${p.codigoPerfil}" class="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold text-[11px]">
+                          Eliminar
+                        </button>
+                      </td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <div>
+                <h2 class="text-base font-extrabold text-slate-900">Programaciones por Tutor — ${sedeCfg.nombreSede}</h2>
+                <p class="text-xs text-slate-500">Registre más de una programación para un mismo tutor (distinta aula, turno, días o franja horaria).</p>
+              </div>
+              <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-indigo-100 text-indigo-800">${programacionesSede.length} programación(es)</span>
+            </div>
+
+            <form id="progTutorForm" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 mb-5 p-4 rounded-xl bg-slate-50 border border-slate-200">
+              <div>
+                <label class="block text-[11px] font-bold text-slate-700 mb-1">Tutor</label>
+                <select id="selProgTutor" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold">
+                  ${tutoresSede.map(t => `<option value="${t.usuario}">${t.nombre} (${t.usuario})</option>`).join('')}
+                </select>
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-700 mb-1">Aula</label>
+                <select id="selProgAula" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold">
+                  ${aulasSede.length
+                    ? aulasSede.map(a => `<option value="${a.nombreAula}">${a.nombreAula}</option>`).join('')
+                    : `<option value="Aula General">Aula General</option>`}
+                </select>
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-700 mb-1">Días / Turno</label>
+                <input id="inpProgDias" type="text" required value="Lun-Mié-Vie • Turno Mañana"
+                  class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs" />
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-700 mb-1">Hora Ingreso</label>
+                <input id="inpProgIngreso" type="time" required value="07:45"
+                  class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-mono" />
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-700 mb-1">Hora Salida</label>
+                <input id="inpProgSalida" type="time" required value="13:50"
+                  class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-mono" />
+              </div>
+              <div class="flex items-end">
+                <button type="submit" class="w-full py-2 px-3 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-bold shadow">
+                  Agregar Programación
+                </button>
+              </div>
+            </form>
+
+            <div class="overflow-x-auto border border-slate-200 rounded-xl">
+              <table class="w-full text-left text-xs">
+                <thead class="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
+                  <tr>
+                    <th class="px-3 py-2.5">Tutor</th>
+                    <th class="px-3 py-2.5">Aula</th>
+                    <th class="px-3 py-2.5">Días / Turno</th>
+                    <th class="px-3 py-2.5">Horario</th>
+                    <th class="px-3 py-2.5 text-right">Eliminar</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                  ${programacionesSede.length ? programacionesSede.map(pr => `
+                    <tr>
+                      <td class="px-3 py-2.5 font-bold text-slate-900">${pr.nombreTutor} <span class="text-[11px] font-mono text-slate-500">(${pr.usuarioTutor})</span></td>
+                      <td class="px-3 py-2.5 font-semibold text-blue-800">${pr.aula}</td>
+                      <td class="px-3 py-2.5 text-slate-700">${pr.diasTurno}</td>
+                      <td class="px-3 py-2.5 font-mono font-bold text-emerald-800">${pr.horaIngreso} - ${pr.horaSalida}</td>
+                      <td class="px-3 py-2.5 text-right">
+                        <button type="button" data-del-prog="${pr.idProgramacion}" class="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold text-[11px]">
+                          Eliminar
+                        </button>
+                      </td>
+                    </tr>
+                  `).join('') : `
+                    <tr>
+                      <td colspan="5" class="px-4 py-6 text-center text-slate-400">No hay programaciones adicionales registradas para los tutores de esta sede.</td>
+                    </tr>
+                  `}
+                </tbody>
+              </table>
+            </div>
+          </div>
         </div>
-      </div>
+      `;
 
-      <!-- 2. MÚLTIPLES PROGRAMACIONES POR TUTOR -->
-      <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-        <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
-          <div>
-            <h2 class="text-base font-extrabold text-slate-900">Programaciones por Tutor — ${sedeCfg.nombreSede}</h2>
-            <p class="text-xs text-slate-500">Registre más de una programación para un mismo tutor (distinta aula, turno, días o franja horaria).</p>
-          </div>
-          <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-indigo-100 text-indigo-800">${programacionesSede.length} programación(es)</span>
-        </div>
+      document.getElementById('selSedePerfilesAdmin').addEventListener('change', e => {
+        selectedSedePerfilesAdmin = e.target.value;
+        renderCurrentTab();
+      });
 
-        <form id="progTutorForm" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 mb-5 p-4 rounded-xl bg-slate-50 border border-slate-200">
-          <div>
-            <label class="block text-[11px] font-bold text-slate-700 mb-1">Tutor</label>
-            <select id="selProgTutor" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold">
-              ${tutoresSede.map(t => `<option value="${t.usuario}">${t.nombre} (${t.usuario})</option>`).join('')}
-            </select>
-          </div>
-          <div>
-            <label class="block text-[11px] font-bold text-slate-700 mb-1">Aula</label>
-            <select id="selProgAula" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold">
-              ${aulasSede.length
-                ? aulasSede.map(a => `<option value="${a.nombreAula}">${a.nombreAula}</option>`).join('')
-                : `<option value="Aula General">Aula General</option>`}
-            </select>
-          </div>
-          <div>
-            <label class="block text-[11px] font-bold text-slate-700 mb-1">Días / Turno</label>
-            <input id="inpProgDias" type="text" required value="Lun-Mié-Vie • Turno Mañana"
-              class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs" />
-          </div>
-          <div>
-            <label class="block text-[11px] font-bold text-slate-700 mb-1">Hora Ingreso</label>
-            <input id="inpProgIngreso" type="time" required value="07:45"
-              class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-mono" />
-          </div>
-          <div>
-            <label class="block text-[11px] font-bold text-slate-700 mb-1">Hora Salida</label>
-            <input id="inpProgSalida" type="time" required value="13:50"
-              class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-mono" />
-          </div>
-          <div class="flex items-end">
-            <button type="submit" class="w-full py-2 px-3 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-bold shadow">
-              Agregar Programación
-            </button>
-          </div>
-        </form>
+      document.getElementById('crearPerfilSedeAulaForm').addEventListener('submit', e => {
+        e.preventDefault();
+        const nombre = document.getElementById('inpPerfNombre').value.trim();
+        const usuario = document.getElementById('inpPerfUsuario').value.trim().toLowerCase();
+        const clave = document.getElementById('inpPerfClave').value;
+        const perfil = document.getElementById('inpPerfRol').value;
+        const selAulas = Array.from(document.getElementById('inpPerfAulas').selectedOptions).map(o => o.value);
+        if (!nombre || !usuario || !clave) return;
 
-        <div class="overflow-x-auto border border-slate-200 rounded-xl">
-          <table class="w-full text-left text-xs">
-            <thead class="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
-              <tr>
-                <th class="px-3 py-2.5">Tutor</th>
-                <th class="px-3 py-2.5">Aula</th>
-                <th class="px-3 py-2.5">Días / Turno</th>
-                <th class="px-3 py-2.5">Horario</th>
-                <th class="px-3 py-2.5 text-right">Eliminar</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-slate-100">
-              ${programacionesSede.length ? programacionesSede.map(pr => `
-                <tr>
-                  <td class="px-3 py-2.5 font-bold text-slate-900">${pr.nombreTutor} <span class="text-[11px] font-mono text-slate-500">(${pr.usuarioTutor})</span></td>
-                  <td class="px-3 py-2.5 font-semibold text-blue-800">${pr.aula}</td>
-                  <td class="px-3 py-2.5 text-slate-700">${pr.diasTurno}</td>
-                  <td class="px-3 py-2.5 font-mono font-bold text-emerald-800">${pr.horaIngreso} - ${pr.horaSalida}</td>
-                  <td class="px-3 py-2.5 text-right">
-                    <button type="button" data-del-prog="${pr.idProgramacion}" class="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold text-[11px]">
-                      Eliminar
-                    </button>
-                  </td>
-                </tr>
-              `).join('') : `
-                <tr>
-                  <td colspan="5" class="px-4 py-6 text-center text-slate-400">No hay programaciones adicionales registradas para los tutores de esta sede.</td>
-                </tr>
-              `}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </div>
-  `;
+        const existingIdx = appState.accessProfiles.findIndex(p => p.usuario.toLowerCase() === usuario);
+        const nuevoPerfil = {
+          codigoPerfil: existingIdx >= 0 ? appState.accessProfiles[existingIdx].codigoPerfil : `PERF-${sedeCode}-${Date.now().toString().slice(-4)}`,
+          usuario,
+          clave,
+          perfil,
+          nombre,
+          codigoSede: sedeCode,
+          nombreSede: sedeCfg.nombreSede,
+          aulasAsignadas: selAulas,
+          estado: 'ACTIVO'
+        };
 
-  document.getElementById('selSedePerfilesAdmin').addEventListener('change', e => {
-    selectedSedePerfilesAdmin = e.target.value;
-    renderCurrentTab();
-  });
+        if (existingIdx >= 0) {
+          appState.accessProfiles[existingIdx] = nuevoPerfil;
+        } else {
+          appState.accessProfiles.push(nuevoPerfil);
+        }
 
-  document.getElementById('crearPerfilSedeAulaForm').addEventListener('submit', e => {
-    e.preventDefault();
-    const nombre = document.getElementById('inpPerfNombre').value.trim();
-    const usuario = document.getElementById('inpPerfUsuario').value.trim().toLowerCase();
-    const clave = document.getElementById('inpPerfClave').value;
-    const perfil = document.getElementById('inpPerfRol').value;
-    const selAulas = Array.from(document.getElementById('inpPerfAulas').selectedOptions).map(o => o.value);
-    if (!nombre || !usuario || !clave) return;
+        saveState(appState, 'UPSERT_PERFIL_SEDE_AULA', { perfil: nuevoPerfil });
+        renderCurrentTab();
+        showToast(`Perfil "${usuario}" guardado para ${sedeCfg.nombreSede}.`);
+      });
 
-    const existingIdx = appState.accessProfiles.findIndex(p => p.usuario.toLowerCase() === usuario);
-    const nuevoPerfil = {
-      codigoPerfil: existingIdx >= 0 ? appState.accessProfiles[existingIdx].codigoPerfil : `PERF-${sedeCode}-${Date.now().toString().slice(-4)}`,
-      usuario,
-      clave,
-      perfil,
-      nombre,
-      codigoSede: sedeCode,
-      nombreSede: sedeCfg.nombreSede,
-      aulasAsignadas: selAulas,
-      estado: 'ACTIVO'
-    };
+      container.querySelectorAll('[data-toggle-perf]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const perf = appState.accessProfiles.find(p => p.codigoPerfil === btn.dataset.togglePerf);
+          if (!perf) return;
+          perf.estado = perf.estado === 'ACTIVO' ? 'INACTIVO' : 'ACTIVO';
+          saveState(appState, 'TOGGLE_PERFIL', { codigoPerfil: perf.codigoPerfil, estado: perf.estado });
+          renderCurrentTab();
+          showToast(`Perfil ${perf.usuario} marcado como ${perf.estado}.`);
+        });
+      });
 
-    if (existingIdx >= 0) {
-      appState.accessProfiles[existingIdx] = nuevoPerfil;
-    } else {
-      appState.accessProfiles.push(nuevoPerfil);
+      container.querySelectorAll('[data-del-perf]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const idx = appState.accessProfiles.findIndex(p => p.codigoPerfil === btn.dataset.delPerf);
+          if (idx === -1) return;
+          const borrado = appState.accessProfiles[idx];
+          appState.accessProfiles.splice(idx, 1);
+          saveState(appState, 'DELETE_PERFIL', { codigoPerfil: borrado.codigoPerfil, usuario: borrado.usuario });
+          renderCurrentTab();
+          showToast(`Perfil ${borrado.usuario} eliminado.`);
+        });
+      });
+
+      document.getElementById('progTutorForm').addEventListener('submit', e => {
+        e.preventDefault();
+        const usuarioTutor = document.getElementById('selProgTutor').value;
+        const tutorObj = appState.accessProfiles.find(p => p.usuario === usuarioTutor);
+        const aula = document.getElementById('selProgAula').value;
+        const diasTurno = document.getElementById('inpProgDias').value.trim();
+        const horaIngreso = document.getElementById('inpProgIngreso').value;
+        const horaSalida = document.getElementById('inpProgSalida').value;
+        if (!usuarioTutor || !aula || !diasTurno || !horaIngreso || !horaSalida) return;
+
+        const prog = {
+          idProgramacion: `PRG-${sedeCode}-${Date.now().toString().slice(-5)}`,
+          codigoSede: sedeCode,
+          nombreSede: sedeCfg.nombreSede,
+          usuarioTutor,
+          nombreTutor: tutorObj ? tutorObj.nombre : usuarioTutor,
+          aula,
+          diasTurno,
+          horaIngreso,
+          horaSalida
+        };
+
+        appState.tbl_programaciones_tutor.unshift(prog);
+        saveState(appState, 'ADD_PROGRAMACION_TUTOR', { programacion: prog });
+        renderCurrentTab();
+        showToast(`Programación agregada para ${prog.nombreTutor} en ${aula}.`);
+      });
+
+      container.querySelectorAll('[data-del-prog]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const idx = appState.tbl_programaciones_tutor.findIndex(pr => pr.idProgramacion === btn.dataset.delProg);
+          if (idx === -1) return;
+          const elim = appState.tbl_programaciones_tutor[idx];
+          appState.tbl_programaciones_tutor.splice(idx, 1);
+          saveState(appState, 'DELETE_PROGRAMACION_TUTOR', { idProgramacion: elim.idProgramacion });
+          renderCurrentTab();
+          showToast('Programación eliminada.');
+        });
+      });
     }
-
-    saveState(appState, 'UPSERT_PERFIL_SEDE_AULA', { perfil: nuevoPerfil });
-    renderCurrentTab();
-    showToast(`Perfil "${usuario}" guardado para ${sedeCfg.nombreSede}.`);
-  });
-
-  container.querySelectorAll('[data-toggle-perf]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const perf = appState.accessProfiles.find(p => p.codigoPerfil === btn.dataset.togglePerf);
-      if (!perf) return;
-      perf.estado = perf.estado === 'ACTIVO' ? 'INACTIVO' : 'ACTIVO';
-      saveState(appState, 'TOGGLE_PERFIL', { codigoPerfil: perf.codigoPerfil, estado: perf.estado });
-      renderCurrentTab();
-      showToast(`Perfil ${perf.usuario} marcado como ${perf.estado}.`);
-    });
-  });
-
-  container.querySelectorAll('[data-del-perf]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const idx = appState.accessProfiles.findIndex(p => p.codigoPerfil === btn.dataset.delPerf);
-      if (idx === -1) return;
-      const borrado = appState.accessProfiles[idx];
-      appState.accessProfiles.splice(idx, 1);
-      saveState(appState, 'DELETE_PERFIL', { codigoPerfil: borrado.codigoPerfil, usuario: borrado.usuario });
-      renderCurrentTab();
-      showToast(`Perfil ${borrado.usuario} eliminado.`);
-    });
-  });
-
-  document.getElementById('progTutorForm').addEventListener('submit', e => {
-    e.preventDefault();
-    const usuarioTutor = document.getElementById('selProgTutor').value;
-    const tutorObj = appState.accessProfiles.find(p => p.usuario === usuarioTutor);
-    const aula = document.getElementById('selProgAula').value;
-    const diasTurno = document.getElementById('inpProgDias').value.trim();
-    const horaIngreso = document.getElementById('inpProgIngreso').value;
-    const horaSalida = document.getElementById('inpProgSalida').value;
-    if (!usuarioTutor || !aula || !diasTurno || !horaIngreso || !horaSalida) return;
-
-    const prog = {
-      idProgramacion: `PRG-${sedeCode}-${Date.now().toString().slice(-5)}`,
-      codigoSede: sedeCode,
-      nombreSede: sedeCfg.nombreSede,
-      usuarioTutor,
-      nombreTutor: tutorObj ? tutorObj.nombre : usuarioTutor,
-      aula,
-      diasTurno,
-      horaIngreso,
-      horaSalida
-    };
-
-    appState.tbl_programaciones_tutor.unshift(prog);
-    saveState(appState, 'ADD_PROGRAMACION_TUTOR', { programacion: prog });
-    renderCurrentTab();
-    showToast(`Programación agregada para ${prog.nombreTutor} en ${aula}.`);
-  });
-
-  container.querySelectorAll('[data-del-prog]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const idx = appState.tbl_programaciones_tutor.findIndex(pr => pr.idProgramacion === btn.dataset.delProg);
-      if (idx === -1) return;
-      const elim = appState.tbl_programaciones_tutor[idx];
-      appState.tbl_programaciones_tutor.splice(idx, 1);
-      saveState(appState, 'DELETE_PROGRAMACION_TUTOR', { idProgramacion: elim.idProgramacion });
-      renderCurrentTab();
-      showToast('Programación eliminada.');
-    });
-  });
-}
   </script>
 </body>
 </html>
