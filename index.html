@@ -672,20 +672,23 @@
         st.accessProfiles = buildAccessProfilesForSedes();
       }
       st.accessProfiles = st.accessProfiles.map(p => Object.assign(
-        { aulasAsignadas: [] },
+        {
+          gradoAsignado: '',
+          aulasAsignadas: [],
+          puertaAsignada: ''
+        },
         p,
-        { aulasAsignadas: Array.isArray(p.aulasAsignadas) ? p.aulasAsignadas : [] }
+        {
+          gradoAsignado: p.gradoAsignado || '',
+          aulasAsignadas: Array.isArray(p.aulasAsignadas) ? p.aulasAsignadas : [],
+          puertaAsignada: p.puertaAsignada || ''
+        }
       ));
       if (!Array.isArray(st.tbl_programaciones_tutor)) {
         st.tbl_programaciones_tutor = [];
       }
       return st;
     }
-
-    
-
- 
-
 
     window.addEventListener('focus', () => {
       if (!isUserActivelyInteracting()) {
@@ -1798,11 +1801,28 @@ async function pullStateFromCloud(forceApply = false) {
       return partes.some(p => p.includes(q)) || String(nombreCompleto || '').toLowerCase().includes(q);
     }
 
+    function getAlumnosVisiblesParaUsuario(userObj) {
+      if (!userObj) return [];
+      let lista = appState.tbl_alumnos.filter(a => a.codigoSede === userObj.codigoSede);
+      if (userObj.gradoAsignado) {
+        lista = lista.filter(a => a.grado === userObj.gradoAsignado);
+      }
+      if (userObj.perfil === 'TUTOR_AULA' && Array.isArray(userObj.aulasAsignadas) && userObj.aulasAsignadas.length > 0) {
+        const setAulas = new Set(userObj.aulasAsignadas);
+        lista = lista.filter(a => setAulas.has(a.aula));
+      }
+      return lista;
+    }
+
     function renderTutorGateFlow(container) {
       const sedeCode = currentUser.codigoSede;
       const sedeCfg = getSedeConfig(sedeCode);
       const alumnosSede = appState.tbl_alumnos.filter(a => a.codigoSede === sedeCode);
       const aulasSede = getAulasPermanentesDeSede(sedeCode);
+
+      const alumnosSede = currentUser.gradoAsignado
+        ? appState.tbl_alumnos.filter(a => a.codigoSede === sedeCode && a.grado === currentUser.gradoAsignado)
+        : appState.tbl_alumnos.filter(a => a.codigoSede === sedeCode);
 
       const gradosDisponibles = Array.from(new Set([
         ...(sedeCfg.grados || []),
@@ -2067,6 +2087,7 @@ async function pullStateFromCloud(forceApply = false) {
     }
 
     function renderTutorAulaModule(container) {
+      const alumnosSede = getAlumnosVisiblesParaUsuario(currentUser);
       const sedeCode = currentUser.codigoSede;
       const sedeCfg = getSedeConfig(sedeCode);
       const alumnosSede = appState.tbl_alumnos.filter(a => a.codigoSede === sedeCode);
@@ -2594,7 +2615,7 @@ async function pullStateFromCloud(forceApply = false) {
               <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-blue-100 text-blue-800">${perfilesSede.length} perfil(es) en sede</span>
             </div>
 
-            <form id="crearPerfilSedeAulaForm" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3 mb-5 p-4 rounded-xl bg-slate-50 border border-slate-200">
+            <form id="crearPerfilSedeAulaForm" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-3 mb-5 p-4 rounded-xl bg-slate-50 border border-slate-200">
               <div>
                 <label class="block text-[11px] font-bold text-slate-700 mb-1">Nombre Completo</label>
                 <input id="inpPerfNombre" type="text" required placeholder="Ej. Prof. Carla Quispe"
@@ -2602,7 +2623,7 @@ async function pullStateFromCloud(forceApply = false) {
               </div>
               <div>
                 <label class="block text-[11px] font-bold text-slate-700 mb-1">Usuario</label>
-                <input id="inpPerfUsuario" type="text" required placeholder="Ej. aula.s01.102"
+                <input id="inpPerfUsuario" type="text" required placeholder="Ej. aula.s01.3a.101"
                   class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs" />
               </div>
               <div>
@@ -2613,20 +2634,28 @@ async function pullStateFromCloud(forceApply = false) {
               <div>
                 <label class="block text-[11px] font-bold text-slate-700 mb-1">Rol / Perfil</label>
                 <select id="inpPerfRol" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold">
-                  <option value="TUTOR_AULA">Tutor Aula</option>
-                  <option value="TUTOR_PUERTA">Tutor Puerta</option>
+                  <option value="TUTOR_AULA">Tutor Aula (Por Aula)</option>
+                  <option value="TUTOR_PUERTA">Tutor Puerta (Por Puerta)</option>
                 </select>
               </div>
               <div>
-                <label class="block text-[11px] font-bold text-slate-700 mb-1">Aulas Asociadas (múltiple)</label>
-                <select id="inpPerfAulas" multiple size="3"
-                  class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold">
+                <label class="block text-[11px] font-bold text-slate-700 mb-1">Grado</label>
+                <select id="inpPerfGrado" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold">
+                  ${(sedeCfg.grados || []).map(g => `<option value="${g}">${g}</option>`).join('')}
+                </select>
+              </div>
+              <div>
+                <label id="lblPerfDestino" class="block text-[11px] font-bold text-slate-700 mb-1">Aulas Asociadas (múltiple)</label>
+                <select id="inpPerfAulas" multiple size="2"
+                  class="w-full px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-xs font-semibold mb-1.5">
                   ${aulasSede.length
                     ? aulasSede.map(a => `<option value="${a.nombreAula}">${a.nombreAula}${a.grado ? ` (${a.grado})` : ''}</option>`).join('')
                     : `<option value="Aula General">Aula General</option>`}
                 </select>
+                <input id="inpPerfPuerta" type="text" placeholder="Ej. Puerta Principal / Puerta 1"
+                  class="hidden w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold" />
               </div>
-              <div class="md:col-span-2 lg:col-span-5 flex justify-end">
+              <div class="md:col-span-2 lg:col-span-6 flex justify-end">
                 <button type="submit" class="px-4 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold shadow">
                   Crear y Guardar Perfil
                 </button>
@@ -2751,6 +2780,77 @@ async function pullStateFromCloud(forceApply = false) {
           </div>
         </div>
       `;
+
+// --- INICIO: Reemplaza el listener de crearPerfilSedeAulaForm en renderPerfilesYProgramacionesAdmin ---
+      const selRolPerf = document.getElementById('inpPerfRol');
+      const selAulasPerf = document.getElementById('inpPerfAulas');
+      const inpPuertaPerf = document.getElementById('inpPerfPuerta');
+      const lblDestinoPerf = document.getElementById('lblPerfDestino');
+
+      const syncDestinoInputByRole = () => {
+        if (!selRolPerf || !selAulasPerf || !inpPuertaPerf || !lblDestinoPerf) return;
+        if (selRolPerf.value === 'TUTOR_PUERTA') {
+          lblDestinoPerf.textContent = 'Puerta Asignada';
+          selAulasPerf.classList.add('hidden');
+          inpPuertaPerf.classList.remove('hidden');
+          inpPuertaPerf.required = true;
+        } else {
+          lblDestinoPerf.textContent = 'Aulas Asociadas (múltiple)';
+          inpPuertaPerf.classList.add('hidden');
+          inpPuertaPerf.required = false;
+          selAulasPerf.classList.remove('hidden');
+        }
+      };
+      if (selRolPerf) selRolPerf.addEventListener('change', syncDestinoInputByRole);
+      syncDestinoInputByRole();
+
+      document.getElementById('crearPerfilSedeAulaForm').addEventListener('submit', e => {
+        e.preventDefault();
+        const nombre = document.getElementById('inpPerfNombre').value.trim();
+        const usuario = document.getElementById('inpPerfUsuario').value.trim().toLowerCase();
+        const clave = document.getElementById('inpPerfClave').value;
+        const perfil = document.getElementById('inpPerfRol').value;
+        const gradoAsignado = document.getElementById('inpPerfGrado').value;
+        const selAulas = perfil === 'TUTOR_AULA'
+          ? Array.from(document.getElementById('inpPerfAulas').selectedOptions).map(o => o.value)
+          : [];
+        const puertaAsignada = perfil === 'TUTOR_PUERTA'
+          ? document.getElementById('inpPerfPuerta').value.trim()
+          : '';
+
+        if (!nombre || !usuario || !clave) return;
+        if (perfil === 'TUTOR_PUERTA' && !puertaAsignada) {
+          showToast('Ingrese la puerta asignada para el perfil de puerta.');
+          return;
+        }
+
+        const existingIdx = appState.accessProfiles.findIndex(p => p.usuario.toLowerCase() === usuario);
+        const nuevoPerfil = {
+          codigoPerfil: existingIdx >= 0 ? appState.accessProfiles[existingIdx].codigoPerfil : `PERF-${sedeCode}-${Date.now().toString().slice(-4)}`,
+          usuario,
+          clave,
+          perfil,
+          nombre,
+          codigoSede: sedeCode,
+          nombreSede: sedeCfg.nombreSede,
+          gradoAsignado,
+          aulasAsignadas: selAulas,
+          puertaAsignada,
+          estado: 'ACTIVO'
+        };
+
+        if (existingIdx >= 0) {
+          appState.accessProfiles[existingIdx] = nuevoPerfil;
+        } else {
+          appState.accessProfiles.push(nuevoPerfil);
+        }
+
+        saveState(appState, 'UPSERT_PERFIL_SEDE_AULA', { perfil: nuevoPerfil });
+        renderCurrentTab();
+        showToast(`Perfil "${usuario}" guardado (${gradoAsignado} • ${perfil === 'TUTOR_PUERTA' ? puertaAsignada : (selAulas.join(', ') || 'Todas las aulas')}).`);
+      });
+      // --- FIN: Reemplaza el listener de crearPerfilSedeAulaForm ---
+
 
       document.getElementById('selSedePerfilesAdmin').addEventListener('change', e => {
         selectedSedePerfilesAdmin = e.target.value;
