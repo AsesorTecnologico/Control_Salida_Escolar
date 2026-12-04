@@ -268,32 +268,34 @@
         if (!audioCtxInstance) {
           audioCtxInstance = new AudioCtx();
         }
+        const runNotes = () => {
+          const now = audioCtxInstance.currentTime;
+          const notes = [
+            { freq: 920, start: 0, dur: 0.16 },
+            { freq: 1220, start: 0.18, dur: 0.18 }
+          ];
+          notes.forEach(n => {
+            const osc = audioCtxInstance.createOscillator();
+            const gain = audioCtxInstance.createGain();
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(n.freq, now + n.start);
+
+            gain.gain.setValueAtTime(0.001, now + n.start);
+            gain.gain.exponentialRampToValueAtTime(0.22, now + n.start + 0.02);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + n.start + n.dur);
+
+            osc.connect(gain);
+            gain.connect(audioCtxInstance.destination);
+
+            osc.start(now + n.start);
+            osc.stop(now + n.start + n.dur + 0.02);
+          });
+        };
         if (audioCtxInstance.state === 'suspended') {
-          audioCtxInstance.resume();
+          audioCtxInstance.resume().then(runNotes).catch(() => {});
+        } else {
+          runNotes();
         }
-
-        const now = audioCtxInstance.currentTime;
-        const notes = [
-          { freq: 920, start: 0, dur: 0.16 },
-          { freq: 1220, start: 0.18, dur: 0.18 }
-        ];
-
-        notes.forEach(n => {
-          const osc = audioCtxInstance.createOscillator();
-          const gain = audioCtxInstance.createGain();
-          osc.type = 'sawtooth';
-          osc.frequency.setValueAtTime(n.freq, now + n.start);
-
-          gain.gain.setValueAtTime(0.001, now + n.start);
-          gain.gain.exponentialRampToValueAtTime(0.22, now + n.start + 0.02);
-          gain.gain.exponentialRampToValueAtTime(0.001, now + n.start + n.dur);
-
-          osc.connect(gain);
-          gain.connect(audioCtxInstance.destination);
-
-          osc.start(now + n.start);
-          osc.stop(now + n.start + n.dur + 0.02);
-        });
       } catch (_) {}
     }
 
@@ -1076,29 +1078,20 @@
       });
     }
 
-    function renderCurrentTab() {
+   function renderCurrentTab() {
       ensureDayRollover(appState);
       updateHeaderBadges();
       const container = document.getElementById('mainContent');
-      if (currentUser && currentUser.perfil === 'TUTOR_PUERTA') {
+      if (!currentUser) return;
+
+      if (currentUser.perfil === 'TUTOR_PUERTA') {
         activeTab = 'tutorFlow';
         stopContinuousAlarmLoop();
         return renderTutorGateFlow(container);
       }
-      if (window.__aulaAutoRefreshTimer) {
-        clearInterval(window.__aulaAutoRefreshTimer);
-        window.__aulaAutoRefreshTimer = null;
-      }
-      window.__aulaAutoRefreshTimer = setInterval(() => {
-        if (!currentUser || currentUser.perfil !== 'TUTOR_AULA' || activeTab !== 'aulaModule') return;
-        if (document.visibilityState === 'hidden' || isUserActivelyInteracting()) return;
-        pullStateFromCloud(false).then(() => {
-          if (currentUser && currentUser.perfil === 'TUTOR_AULA' && activeTab === 'aulaModule') {
-            syncContinuousAlarmLoop();
-          }
-        });
-      }, 5000);
-      syncContinuousAlarmLoop();
+      if (currentUser.perfil === 'TUTOR_AULA') {
+        activeTab = 'aulaModule';
+        return renderTutorAulaModule(container);
       }
       if (activeTab === 'cargaAlumnos') {
         stopContinuousAlarmLoop();
@@ -1113,9 +1106,9 @@
         return renderHorarioGlobalAdmin(container);
       }
       if (activeTab === 'perfilesProgramaciones') {
-  stopContinuousAlarmLoop();
-  return renderPerfilesYProgramacionesAdmin(container);
-}
+        stopContinuousAlarmLoop();
+        return renderPerfilesYProgramacionesAdmin(container);
+      }
       stopContinuousAlarmLoop();
       return renderCargaAlumnosYAulasPorSede(container);
     }
