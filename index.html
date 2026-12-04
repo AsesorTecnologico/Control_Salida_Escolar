@@ -636,6 +636,25 @@
       return JSON.stringify(ca) !== JSON.stringify(cb);
     }
 
+    let lastUserInteractionAt = 0;
+    ['pointerdown', 'keydown', 'focusin'].forEach(evtName => {
+      document.addEventListener(evtName, () => {
+        lastUserInteractionAt = Date.now();
+      }, true);
+    });
+
+    function isUserActivelyInteracting() {
+      const activeEl = document.activeElement;
+      const hasFormFocus = !!(activeEl && (
+        activeEl.tagName === 'INPUT' ||
+        activeEl.tagName === 'SELECT' ||
+        activeEl.tagName === 'TEXTAREA'
+      ));
+      const hasSelection = typeof tutorPuertaSelectedIds !== 'undefined' && tutorPuertaSelectedIds.size > 0;
+      const recentTouchOrClick = (Date.now() - lastUserInteractionAt) < 1800;
+      return hasFormFocus || hasSelection || recentTouchOrClick;
+    }
+
     function applyIncomingState(incomingRaw, sourceLabel = 'Remoto', forceApply = false) {
       const incoming = normalizeSyncedState(incomingRaw, null);
       if (!incoming) return false;
@@ -656,13 +675,17 @@
         ensureDayRollover(incoming);
         appState = incoming;
         lastPushedSerialized = JSON.stringify(appState);
-        localStorage.setItem(STORAGE_KEY, lastPushedSerialized);
+        try {
+          localStorage.setItem(STORAGE_KEY, lastPushedSerialized);
+        } catch (_) {}
         lastSyncedAt = new Date().toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
         syncStatusText = `Sincronizado (${sourceLabel} ${lastSyncedAt})`;
         updateHeaderBadges();
         if (currentUser) {
-          renderCurrentTab();
           syncContinuousAlarmLoop();
+          if (forceApply || !isUserActivelyInteracting()) {
+            renderCurrentTab();
+          }
         }
       } finally {
         isApplyingRemoteState = false;
@@ -807,15 +830,9 @@
       pullStateFromCloud(false);
       remoteSyncTimer = setInterval(() => {
         if (document.visibilityState === 'hidden') return;
-        const activeEl = document.activeElement;
-        const isInteracting = activeEl && (
-          activeEl.tagName === 'INPUT' ||
-          activeEl.tagName === 'SELECT' ||
-          activeEl.tagName === 'TEXTAREA'
-        );
-        if (isInteracting) return;
+        if (isUserActivelyInteracting()) return;
         pullStateFromCloud(false);
-      }, 4000);
+      }, 5000);
     }
 
     window.addEventListener('focus', () => {
@@ -1068,9 +1085,20 @@
         stopContinuousAlarmLoop();
         return renderTutorGateFlow(container);
       }
-      if (currentUser && currentUser.perfil === 'TUTOR_AULA') {
-        activeTab = 'aulaModule';
-        return renderTutorAulaModule(container);
+      if (window.__aulaAutoRefreshTimer) {
+        clearInterval(window.__aulaAutoRefreshTimer);
+        window.__aulaAutoRefreshTimer = null;
+      }
+      window.__aulaAutoRefreshTimer = setInterval(() => {
+        if (!currentUser || currentUser.perfil !== 'TUTOR_AULA' || activeTab !== 'aulaModule') return;
+        if (document.visibilityState === 'hidden' || isUserActivelyInteracting()) return;
+        pullStateFromCloud(false).then(() => {
+          if (currentUser && currentUser.perfil === 'TUTOR_AULA' && activeTab === 'aulaModule') {
+            syncContinuousAlarmLoop();
+          }
+        });
+      }, 5000);
+      syncContinuousAlarmLoop();
       }
       if (activeTab === 'cargaAlumnos') {
         stopContinuousAlarmLoop();
