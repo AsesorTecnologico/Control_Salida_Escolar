@@ -591,29 +591,7 @@
       return list;
     }
 
-    function normalizeSyncedState(parsed, fallback = null) {
-      if (!parsed || typeof parsed !== 'object') return fallback;
-      if (!Array.isArray(parsed.tbl_alumnos) || !Array.isArray(parsed.accessProfiles)) {
-        return fallback;
-      }
-      if (!Array.isArray(parsed.tbl_aulas_permanentes)) {
-        parsed.tbl_aulas_permanentes = fallback && Array.isArray(fallback.tbl_aulas_permanentes)
-          ? fallback.tbl_aulas_permanentes
-          : buildDefaultAulasPermanentes();
-      }
-      if (!parsed.horarioGlobal) {
-        parsed.horarioGlobal = (fallback && fallback.horarioGlobal) || buildDefaultHorarioGlobal();
-      }
-      if (!parsed.horariosPorNivel) {
-        parsed.horariosPorNivel = (fallback && fallback.horariosPorNivel) || buildDefaultHorariosPorNivel();
-      }
-      if (!parsed.horariosPorSede) {
-        parsed.horariosPorSede = (fallback && fallback.horariosPorSede) || buildDefaultHorariosPorSede(parsed.horarioGlobal);
-      }
-      ensureStateExtensions(parsed);
-      parsed._updatedAt = Number(parsed._updatedAt || 0);
-      return parsed;
-    }
+    
 
     function hasMeaningfulDiff(a, b) {
       if (!a || !b) return true;
@@ -683,46 +661,7 @@
       )) || hasTypedFormValues();
     }
 
-    function applyIncomingState(incomingRaw, sourceLabel = 'Remoto', forceApply = false) {
-      const incoming = normalizeSyncedState(incomingRaw, null);
-      if (!incoming) return false;
-
-      const currentTs = Number((appState && appState._updatedAt) || 0);
-      const incomingTs = Number(incoming._updatedAt || 0);
-      const diffExists = hasMeaningfulDiff(appState, incoming);
-
-      if (!forceApply && !diffExists && incomingTs <= currentTs) {
-        return false;
-      }
-
-      isApplyingRemoteState = true;
-      try {
-        if (!incoming._updatedAt || (diffExists && incomingTs <= currentTs)) {
-          incoming._updatedAt = Math.max(currentTs + 1, incomingTs || Date.now());
-        }
-        ensureDayRollover(incoming);
-        appState = incoming;
-        lastPushedSerialized = JSON.stringify(appState);
-        try {
-          localStorage.setItem(STORAGE_KEY, lastPushedSerialized);
-        } catch (_) {}
-        updateHeaderBadges();
-
-        if (currentUser) {
-          syncContinuousAlarmLoop();
-          const isEditingText = isTypingInFormField();
-          if (forceApply || (!isEditingText && !hasAnyActiveSelection())) {
-            pendingRemoteRender = false;
-            renderCurrentTab();
-          } else if (diffExists) {
-            pendingRemoteRender = true;
-          }
-        }
-      } finally {
-        isApplyingRemoteState = false;
-      }
-      return true;
-    }
+    
 
     let pushDebounceTimer = null;
     let pendingCloudAction = { name: 'SYNC_STATE', extra: {} };
@@ -863,12 +802,169 @@
       }
     });
 
+   
+   function mergeAlumnosPreservingProgress(currentList = [], incomingList = [], fechaActual = '') {
+      if (!Array.isArray(incomingList) || incomingList.length === 0) {
+        return Array.isArray(currentList) ? currentList : [];
+      }
+      if (!Array.isArray(currentList) || currentList.length === 0) {
+        return incomingList;
+      }
+
+      const currentByCode = new Map(
+        currentList.map(a => [`${a.codigoSede || ''}::${a.codigoAlumno || ''}`, a])
+      );
+
+      const rankEtapa = etapa => {
+        if (etapa === FLOW_STEP.FINALIZADO) return 3;
+        if (etapa === FLOW_STEP.CONFIRMADO_AULA) return 2;
+        if (etapa === FLOW_STEP.NOTIFICADO_AULA) return 1;
+        return 0;
+      };
+
+      return incomingList.map(inc => {
+        const key = `${inc.codigoSede || ''}::${inc.codigoAlumno || ''}`;
+        const cur = currentByCode.get(key);
+        if (!cur) return inc;
+
+        // Si ambos son del mismo día operativo, evita perder avance de etapa/alarma/horas
+        const mismoDia = (cur.fechaDia || fechaActual) === (inc.fechaDia || fechaActual);
+        if (!mismoDia) return inc;
+
+        const curRank = rankEtapa(cur.etapaFlujo);
+        const incRank = rankEtapa(inc.etapaFlujo);
+        const merged = Object.assign({}, inc);
+
+        if (curRank > incRank) {
+          merged.etapaFlujo = cur.etapaFlujo;
+          merged.alarmaActiva = cur.alarmaActiva;
+          merged.horaNotifAula = (cur.horaNotifAula && cur.horaNotifAula !== '—') ? cur.horaNotifAula : inc.horaNotifAula;
+          merged.horaConfirmAula = (cur.horaConfirmAula && cur.horaConfirmAula !== '—') ? cur.horaConfirmAula : inc.horaConfirmAula;
+          merged.horaFinProceso = (cur.horaFinProceso && cur.horaFinProceso !== '—') ? cur.horaFinProceso : inc.horaFinProceso;
+        } else {
+          if ((!merged.horaNotifAula || merged.horaNotifAula === '—') && cur.horaNotifAula && cur.horaNotifAula !== '—') {
+            merged.horaNotifAula = cur.horaNotifAula;
+          }
+          if ((!merged.horaConfirmAula || merged.horaConfirmAula === '—') && cur.horaConfirmAula && cur.horaConfirmAula !== '—') {
+            merged.horaConfirmAula = cur.horaConfirmAula;
+          }
+          if ((!merged.horaFinProceso || merged.horaFinProceso === '—') && cur.horaFinProceso && cur.horaFinProceso !== '—') {
+            merged.horaFinProceso = cur.horaFinProceso;
+          }
+        }
+
+        if (cur.asistencia === ASISTENCIA.FALTA && inc.asistencia !== ASISTENCIA.FALTA && curRank === 0 && incRank === 0) {
+          merged.asistencia = cur.asistencia;
+        }
+
+        return merged;
+      });
+    }
+
+    function normalizeSyncedState(parsed, fallback = null) {
+      if (!parsed || typeof parsed !== 'object') return fallback;
+      if (!Array.isArray(parsed.tbl_alumnos) || !Array.isArray(parsed.accessProfiles)) {
+        return fallback;
+      }
+      if (!Array.isArray(parsed.tbl_aulas_permanentes)) {
+        parsed.tbl_aulas_permanentes = fallback && Array.isArray(fallback.tbl_aulas_permanentes)
+          ? fallback.tbl_aulas_permanentes
+          : buildDefaultAulasPermanentes();
+      }
+      if (!parsed.horarioGlobal) {
+        parsed.horarioGlobal = (fallback && fallback.horarioGlobal) || buildDefaultHorarioGlobal();
+      }
+      if (!parsed.horariosPorNivel) {
+        parsed.horariosPorNivel = (fallback && fallback.horariosPorNivel) || buildDefaultHorariosPorNivel();
+      }
+      if (!parsed.horariosPorSede) {
+        parsed.horariosPorSede = (fallback && fallback.horariosPorSede) || buildDefaultHorariosPorSede(parsed.horarioGlobal);
+      }
+      if (!Array.isArray(parsed.tbl_notificaciones_aula)) {
+        parsed.tbl_notificaciones_aula = fallback && Array.isArray(fallback.tbl_notificaciones_aula)
+          ? fallback.tbl_notificaciones_aula
+          : [];
+      }
+      if (!Array.isArray(parsed.tbl_salidas_estudiantes)) {
+        parsed.tbl_salidas_estudiantes = fallback && Array.isArray(fallback.tbl_salidas_estudiantes)
+          ? fallback.tbl_salidas_estudiantes
+          : [];
+      }
+      if (!parsed.fechaOperativa) {
+        parsed.fechaOperativa = (fallback && fallback.fechaOperativa) || getTodayISO();
+      }
+
+      if (fallback && Array.isArray(fallback.tbl_alumnos)) {
+        parsed.tbl_alumnos = mergeAlumnosPreservingProgress(
+          fallback.tbl_alumnos,
+          parsed.tbl_alumnos,
+          parsed.fechaOperativa
+        );
+      }
+
+      ensureStateExtensions(parsed);
+      parsed._updatedAt = Number(parsed._updatedAt || 0);
+      return parsed;
+    }
+
+    function applyIncomingState(incomingRaw, sourceLabel = 'Remoto', forceApply = false) {
+      const currentTs = Number((appState && appState._updatedAt) || 0);
+      const rawTs = Number((incomingRaw && incomingRaw._updatedAt) || 0);
+
+      // Ignora snapshots remotos claramente más antiguos salvo que se fuerce
+      if (!forceApply && currentTs > 0 && rawTs > 0 && rawTs < currentTs) {
+        return false;
+      }
+
+      const incoming = normalizeSyncedState(incomingRaw, appState);
+      if (!incoming) return false;
+
+      const diffExists = hasMeaningfulDiff(appState, incoming);
+      if (!forceApply && !diffExists && rawTs <= currentTs) {
+        return false;
+      }
+
+      isApplyingRemoteState = true;
+      try {
+        incoming._updatedAt = Math.max(currentTs, rawTs, Number(incoming._updatedAt || 0));
+        if (!incoming.fechaOperativa) incoming.fechaOperativa = getTodayISO();
+
+        appState = incoming;
+        lastPushedSerialized = JSON.stringify(appState);
+        try {
+          localStorage.setItem(STORAGE_KEY, lastPushedSerialized);
+        } catch (_) {}
+
+        updateHeaderBadges();
+        if (currentUser) {
+          syncContinuousAlarmLoop();
+          const isEditingText = (typeof isTypingInFormField === 'function')
+            ? isTypingInFormField()
+            : false;
+          if (forceApply || (!isEditingText && !hasAnyActiveSelection())) {
+            pendingRemoteRender = false;
+            renderCurrentTab();
+          } else if (diffExists) {
+            pendingRemoteRender = true;
+          }
+        }
+      } finally {
+        isApplyingRemoteState = false;
+      }
+      return true;
+    }
+
     function saveState(st = appState, actionName = 'SYNC_STATE', extraPayload = {}) {
       if (!st || typeof st !== 'object') return;
       ensureStateExtensions(st);
+      if (!st.fechaOperativa) st.fechaOperativa = getTodayISO();
+
       if (!isApplyingRemoteState) {
-        st._updatedAt = Date.now();
+        const prevTs = Number(st._updatedAt || 0);
+        const nowTs = Date.now();
+        st._updatedAt = nowTs > prevTs ? nowTs : prevTs + 1;
       }
+
       const serialized = JSON.stringify(st);
       try {
         localStorage.setItem(STORAGE_KEY, serialized);
