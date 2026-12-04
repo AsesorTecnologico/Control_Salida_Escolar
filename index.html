@@ -673,6 +673,16 @@
 
     setInterval(flushPendingRemoteRenderIfIdle, 2000);
 
+    function isTypingInFormField() {
+      const activeEl = document.activeElement;
+      return !!(activeEl && (
+        activeEl.tagName === 'INPUT' ||
+        activeEl.tagName === 'SELECT' ||
+        activeEl.tagName === 'TEXTAREA' ||
+        activeEl.isContentEditable
+      )) || hasTypedFormValues();
+    }
+
     function applyIncomingState(incomingRaw, sourceLabel = 'Remoto', forceApply = false) {
       const incoming = normalizeSyncedState(incomingRaw, null);
       if (!incoming) return false;
@@ -697,18 +707,15 @@
           localStorage.setItem(STORAGE_KEY, lastPushedSerialized);
         } catch (_) {}
         updateHeaderBadges();
+
         if (currentUser) {
           syncContinuousAlarmLoop();
-          if (forceApply) {
+          const isEditingText = isTypingInFormField();
+          if (forceApply || (!isEditingText && !hasAnyActiveSelection())) {
             pendingRemoteRender = false;
             renderCurrentTab();
           } else if (diffExists) {
-            if (!isUserActivelyInteracting()) {
-              pendingRemoteRender = false;
-              renderCurrentTab();
-            } else {
-              pendingRemoteRender = true;
-            }
+            pendingRemoteRender = true;
           }
         }
       } finally {
@@ -840,9 +847,8 @@
       pullStateFromCloud(false);
       remoteSyncTimer = setInterval(() => {
         if (document.visibilityState === 'hidden') return;
-        if (isUserActivelyInteracting()) return;
         pullStateFromCloud(false);
-      }, 15000);
+      }, 7000);
     }
 
     window.addEventListener('focus', () => {
