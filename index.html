@@ -1817,7 +1817,7 @@ async function pullStateFromCloud(forceApply = false) {
     function renderTutorGateFlow(container) {
       const sedeCode = currentUser.codigoSede;
       const sedeCfg = getSedeConfig(sedeCode);
-      const alumnosSede = appState.tbl_alumnos.filter(a => a.codigoSede === sedeCode);
+      //const alumnosSede = appState.tbl_alumnos.filter(a => a.codigoSede === sedeCode);
       const aulasSede = getAulasPermanentesDeSede(sedeCode);
 
       const alumnosSede = currentUser.gradoAsignado
@@ -2090,7 +2090,7 @@ async function pullStateFromCloud(forceApply = false) {
       const alumnosSede = getAlumnosVisiblesParaUsuario(currentUser);
       const sedeCode = currentUser.codigoSede;
       const sedeCfg = getSedeConfig(sedeCode);
-      const alumnosSede = appState.tbl_alumnos.filter(a => a.codigoSede === sedeCode);
+      //const alumnosSede = appState.tbl_alumnos.filter(a => a.codigoSede === sedeCode);
       const alumnosConAlarma = alumnosSede.filter(
         a => (a.alarmaActiva || a.etapaFlujo === FLOW_STEP.NOTIFICADO_AULA) && a.asistencia === ASISTENCIA.PRESENTE
       );
@@ -2852,10 +2852,10 @@ async function pullStateFromCloud(forceApply = false) {
       // --- FIN: Reemplaza el listener de crearPerfilSedeAulaForm ---
 
 
-      document.getElementById('selSedePerfilesAdmin').addEventListener('change', e => {
-        selectedSedePerfilesAdmin = e.target.value;
-        renderCurrentTab();
-      });
+//      document.getElementById('selSedePerfilesAdmin').addEventListener('change', e => {
+  //      selectedSedePerfilesAdmin = e.target.value;
+    //    renderCurrentTab();
+     // });
 
       document.getElementById('crearPerfilSedeAulaForm').addEventListener('submit', e => {
         e.preventDefault();
