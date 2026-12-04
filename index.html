@@ -535,10 +535,10 @@
     function loadState() {
       try {
         const raw = localStorage.getItem(STORAGE_KEY);
-        if (!raw) return buildFreshTablesState();
+        if (!raw) return ensureStateExtensions(buildFreshTablesState());
         const parsed = JSON.parse(raw);
         if (!Array.isArray(parsed.tbl_alumnos) || !Array.isArray(parsed.accessProfiles)) {
-          return buildFreshTablesState();
+          return ensureStateExtensions(buildFreshTablesState());
         }
         if (!Array.isArray(parsed.tbl_aulas_permanentes)) {
           parsed.tbl_aulas_permanentes = buildDefaultAulasPermanentes();
@@ -552,10 +552,11 @@
         if (!parsed.horariosPorSede) {
           parsed.horariosPorSede = buildDefaultHorariosPorSede(parsed.horarioGlobal);
         }
+        ensureStateExtensions(parsed);
         ensureDayRollover(parsed);
         return parsed;
       } catch (e) {
-        return buildFreshTablesState();
+        return ensureStateExtensions(buildFreshTablesState());
       }
     }
 
@@ -621,6 +622,7 @@
       if (!parsed.horariosPorSede) {
         parsed.horariosPorSede = (fallback && fallback.horariosPorSede) || buildDefaultHorariosPorSede(parsed.horarioGlobal);
       }
+      ensureStateExtensions(parsed);
       parsed._updatedAt = Number(parsed._updatedAt || 0);
       return parsed;
     }
@@ -634,7 +636,7 @@
       return JSON.stringify(ca) !== JSON.stringify(cb);
     }
 
-    function applyIncomingState(incomingRaw, sourceLabel = 'Remoto') {
+    function applyIncomingState(incomingRaw, sourceLabel = 'Remoto', forceApply = false) {
       const incoming = normalizeSyncedState(incomingRaw, null);
       if (!incoming) return false;
 
@@ -642,7 +644,7 @@
       const incomingTs = Number(incoming._updatedAt || 0);
       const diffExists = hasMeaningfulDiff(appState, incoming);
 
-      if (!diffExists && incomingTs <= currentTs) {
+      if (!forceApply && !diffExists && incomingTs <= currentTs) {
         return false;
       }
 
@@ -668,202 +670,153 @@
       return true;
     }
 
-let pushDebounceTimer = null;
-let pendingCloudAction = { name: 'SYNC_STATE', extra: {} };
+    let pushDebounceTimer = null;
+    let pendingCloudAction = { name: 'SYNC_STATE', extra: {} };
 
-function ensureStateExtensions(st) {
-  if (!st || typeof st !== 'object') return st;
-  if (!Array.isArray(st.accessProfiles)) {
-    st.accessProfiles = buildAccessProfilesForSedes();
-  }
-  st.accessProfiles = st.accessProfiles.map(p => Object.assign(
-    { aulasAsignadas: [] },
-    p,
-    { aulasAsignadas: Array.isArray(p.aulasAsignadas) ? p.aulasAsignadas : [] }
-  ));
-  if (!Array.isArray(st.tbl_programaciones_tutor)) {
-    st.tbl_programaciones_tutor = [];
-  }
-  return st;
-}
-
-  clearTimeout(pushDebounceTimer);
-  pushDebounceTimer = setTimeout(() => {
-    const payloadStr = JSON.stringify(st);
-    if (payloadStr === lastPushedSerialized && pendingCloudAction.name === 'SYNC_STATE') {
-      return;
+    function ensureStateExtensions(st) {
+      if (!st || typeof st !== 'object') return st;
+      if (!Array.isArray(st.accessProfiles)) {
+        st.accessProfiles = buildAccessProfilesForSedes();
+      }
+      st.accessProfiles = st.accessProfiles.map(p => Object.assign(
+        { aulasAsignadas: [] },
+        p,
+        { aulasAsignadas: Array.isArray(p.aulasAsignadas) ? p.aulasAsignadas : [] }
+      ));
+      if (!Array.isArray(st.tbl_programaciones_tutor)) {
+        st.tbl_programaciones_tutor = [];
+      }
+      return st;
     }
 
-    const act = pendingCloudAction.name;
-    const ext = pendingCloudAction.extra;
-    pendingCloudAction = { name: 'SYNC_STATE', extra: {} };
-
-    syncStatusText = 'Sincronizando...';
-    updateHeaderBadges();
-
-    const bodyData = ep.type === 'apps_script'
-      ? JSON.stringify(Object.assign({ action: act, state: st, _updatedAt: st._updatedAt }, ext))
-      : payloadStr;
-
-    fetch(ep.pushUrl, {
-      method: ep.method || 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: bodyData,
-      keepalive: true
-    })
-      .then(resp => {
-        if (!resp.ok) throw new Error('HTTP ' + resp.status);
-        lastPushedSerialized = payloadStr;
-        remoteSyncSource = ep.type === 'apps_script' ? 'SHEETS' : ep.type.toUpperCase();
-        lastSyncedAt = new Date().toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
-        syncStatusText = `${remoteSyncSource} OK (${lastSyncedAt})`;
-        updateHeaderBadges();
-      })
-      .catch(() => {
-        // Reintento silencioso en segundo plano con no-cors para no frenar el proceso
-        fetch(ep.pushUrl, {
-          method: 'POST',
-          mode: 'no-cors',
-          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: bodyData,
-          keepalive: true
-        }).catch(() => {});
-        lastSyncedAt = new Date().toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
-        syncStatusText = `Local rápido (${lastSyncedAt})`;
-        updateHeaderBadges();
-      });
-  }, 120);
-}
-
-async function pullStateFromCloud(forceApply = false) {
-  if (activeSyncInFlight) return false;
-  activeSyncInFlight = true;
-  const endpoints = getSyncEndpoints();
-  try {
-    const hasAppsScriptPull = endpoints.some(ep => ep.type === 'apps_script');
-    for (const ep of endpoints) {
-      if (hasAppsScriptPull && ep.type !== 'apps_script') continue;
+    async function pullStateFromCloud(forceApply = false) {
+      if (activeSyncInFlight) return false;
+      activeSyncInFlight = true;
+      const endpoints = getSyncEndpoints();
       try {
-        const sep = ep.pullUrl.includes('?') ? '&' : '?';
-        const res = await fetch(`${ep.pullUrl}${sep}_t=${Date.now()}`, {
-          cache: 'no-store',
-          redirect: 'follow'
-        });
-        if (!res.ok) continue;
+        const hasAppsScriptPull = endpoints.some(ep => ep.type === 'apps_script');
+        for (const ep of endpoints) {
+          if (hasAppsScriptPull && ep.type !== 'apps_script') continue;
+          try {
+            const sep = ep.pullUrl.includes('?') ? '&' : '?';
+            const res = await fetch(`${ep.pullUrl}${sep}_t=${Date.now()}`, {
+              cache: 'no-store',
+              redirect: 'follow'
+            });
+            if (!res.ok) continue;
 
-        const text = await res.text();
-        if (!text || text.trim().startsWith('<')) continue;
-        const data = JSON.parse(text);
+            const text = await res.text();
+            if (!text || text.trim().startsWith('<')) continue;
+            const data = JSON.parse(text);
 
-        if (data && data.ok === false) continue;
-        const incomingState = (data && data.state && typeof data.state === 'object')
-          ? data.state
-          : (data && Array.isArray(data.tbl_alumnos) ? data : null);
+            if (data && data.ok === false) continue;
+            const incomingState = (data && data.state && typeof data.state === 'object')
+              ? data.state
+              : (data && Array.isArray(data.tbl_alumnos) ? data : null);
 
-        if (incomingState) {
-          if (data._updatedAt && !incomingState._updatedAt) {
-            incomingState._updatedAt = Number(data._updatedAt);
-          }
-          const applied = applyIncomingState(
-            incomingState,
-            ep.type === 'apps_script' ? 'SHEETS' : ep.type.toUpperCase(),
-            forceApply
-          );
-          if (applied) return true;
+            if (incomingState) {
+              if (data._updatedAt && !incomingState._updatedAt) {
+                incomingState._updatedAt = Number(data._updatedAt);
+              }
+              const applied = applyIncomingState(
+                incomingState,
+                ep.type === 'apps_script' ? 'SHEETS' : ep.type.toUpperCase(),
+                forceApply
+              );
+              if (applied) return true;
+            }
+          } catch (_) {}
         }
-      } catch (_) {}
+        return false;
+      } finally {
+        activeSyncInFlight = false;
+      }
     }
-    return false;
-  } finally {
-    activeSyncInFlight = false;
-  }
-}
 
     function pushStateToCloud(st, actionName = 'SYNC_STATE', extraPayload = {}) {
-  if (!st || typeof st !== 'object') return;
-  ensureStateExtensions(st);
-  if (!isApplyingRemoteState) st._updatedAt = Date.now();
+      if (!st || typeof st !== 'object') return;
+      ensureStateExtensions(st);
+      if (!isApplyingRemoteState) st._updatedAt = Date.now();
 
-  const endpoints = getSyncEndpoints();
-  const ep = endpoints.find(x => x.type === 'apps_script') || endpoints[0];
-  if (!ep) return;
+      const endpoints = getSyncEndpoints();
+      const ep = endpoints.find(x => x.type === 'apps_script') || endpoints[0];
+      if (!ep) return;
 
-  pendingCloudAction = {
-    name: actionName || pendingCloudAction.name || 'SYNC_STATE',
-    extra: Object.assign({}, pendingCloudAction.extra, extraPayload || {})
-  };
+      pendingCloudAction = {
+        name: actionName || pendingCloudAction.name || 'SYNC_STATE',
+        extra: Object.assign({}, pendingCloudAction.extra, extraPayload || {})
+      };
 
-  clearTimeout(pushDebounceTimer);
-  pushDebounceTimer = setTimeout(() => {
-    const payloadStr = JSON.stringify(st);
-    const act = pendingCloudAction.name;
-    const ext = pendingCloudAction.extra;
-    pendingCloudAction = { name: 'SYNC_STATE', extra: {} };
+      clearTimeout(pushDebounceTimer);
+      pushDebounceTimer = setTimeout(() => {
+        const payloadStr = JSON.stringify(st);
+        const act = pendingCloudAction.name;
+        const ext = pendingCloudAction.extra;
+        pendingCloudAction = { name: 'SYNC_STATE', extra: {} };
 
-    syncStatusText = 'Sincronizando...';
-    updateHeaderBadges();
-
-    const bodyData = ep.type === 'apps_script'
-      ? JSON.stringify(Object.assign({ action: act, state: st, _updatedAt: st._updatedAt }, ext))
-      : payloadStr;
-
-    fetch(ep.pushUrl, {
-      method: ep.method || 'POST',
-      redirect: 'follow',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: bodyData,
-      keepalive: true
-    })
-      .then(resp => {
-        if (!resp.ok) throw new Error('HTTP ' + resp.status);
-        return resp.text();
-      })
-      .then(txt => {
-        try {
-          const j = JSON.parse(txt);
-          if (j && j.ok === false) throw new Error(j.error || 'Error Apps Script');
-        } catch (e) {
-          if (txt && txt.trim().startsWith('<')) {
-            throw new Error('Web App devolvió HTML (revisar acceso Cualquier persona)');
-          }
-        }
-        lastPushedSerialized = payloadStr;
-        remoteSyncSource = ep.type === 'apps_script' ? 'SHEETS' : ep.type.toUpperCase();
-        lastSyncedAt = new Date().toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
-        syncStatusText = `${remoteSyncSource} OK (${lastSyncedAt})`;
+        syncStatusText = 'Sincronizando...';
         updateHeaderBadges();
-      })
-      .catch(() => {
-        // Envío no bloqueante en segundo plano
+
+        const bodyData = ep.type === 'apps_script'
+          ? JSON.stringify(Object.assign({ action: act, state: st, _updatedAt: st._updatedAt }, ext))
+          : payloadStr;
+
         fetch(ep.pushUrl, {
-          method: 'POST',
-          mode: 'no-cors',
+          method: ep.method || 'POST',
+          redirect: 'follow',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
           body: bodyData,
           keepalive: true
-        }).catch(() => {});
-        lastSyncedAt = new Date().toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
-        syncStatusText = `SHEETS en cola (${lastSyncedAt})`;
-        updateHeaderBadges();
-      });
-  }, 100);
-}
+        })
+          .then(resp => {
+            if (!resp.ok) throw new Error('HTTP ' + resp.status);
+            return resp.text();
+          })
+          .then(txt => {
+            try {
+              const j = JSON.parse(txt);
+              if (j && j.ok === false) throw new Error(j.error || 'Error Apps Script');
+            } catch (e) {
+              if (txt && txt.trim().startsWith('<')) {
+                throw new Error('Web App devolvió HTML (revisar acceso Cualquier persona)');
+              }
+            }
+            lastPushedSerialized = payloadStr;
+            remoteSyncSource = ep.type === 'apps_script' ? 'SHEETS' : ep.type.toUpperCase();
+            lastSyncedAt = new Date().toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+            syncStatusText = `${remoteSyncSource} OK (${lastSyncedAt})`;
+            updateHeaderBadges();
+          })
+          .catch(() => {
+            fetch(ep.pushUrl, {
+              method: 'POST',
+              mode: 'no-cors',
+              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+              body: bodyData,
+              keepalive: true
+            }).catch(() => {});
+            lastSyncedAt = new Date().toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+            syncStatusText = `SHEETS en cola (${lastSyncedAt})`;
+            updateHeaderBadges();
+          });
+      }, 100);
+    }
 
     function startCloudSyncLoop() {
-  if (remoteSyncTimer) clearInterval(remoteSyncTimer);
-  pullStateFromCloud(false);
-  remoteSyncTimer = setInterval(() => {
-    if (document.visibilityState === 'hidden') return;
-    const activeEl = document.activeElement;
-    const isInteracting = activeEl && (
-      activeEl.tagName === 'INPUT' ||
-      activeEl.tagName === 'SELECT' ||
-      activeEl.tagName === 'TEXTAREA'
-    );
-    if (isInteracting) return;
-    pullStateFromCloud(false);
-  }, 4000);
-}
+      if (remoteSyncTimer) clearInterval(remoteSyncTimer);
+      pullStateFromCloud(false);
+      remoteSyncTimer = setInterval(() => {
+        if (document.visibilityState === 'hidden') return;
+        const activeEl = document.activeElement;
+        const isInteracting = activeEl && (
+          activeEl.tagName === 'INPUT' ||
+          activeEl.tagName === 'SELECT' ||
+          activeEl.tagName === 'TEXTAREA'
+        );
+        if (isInteracting) return;
+        pullStateFromCloud(false);
+      }, 4000);
+    }
 
     window.addEventListener('focus', () => {
       pullStateFromCloud(false);
@@ -876,25 +829,25 @@ async function pullStateFromCloud(forceApply = false) {
     });
 
     function saveState(st = appState, actionName = 'SYNC_STATE', extraPayload = {}) {
-  if (!st || typeof st !== 'object') return;
-  ensureStateExtensions(st);
-  if (!isApplyingRemoteState) {
-    st._updatedAt = Date.now();
-  }
-  const serialized = JSON.stringify(st);
-  try {
-    localStorage.setItem(STORAGE_KEY, serialized);
-  } catch (_) {}
-
-  if (!isApplyingRemoteState) {
-    if (syncChannel) {
+      if (!st || typeof st !== 'object') return;
+      ensureStateExtensions(st);
+      if (!isApplyingRemoteState) {
+        st._updatedAt = Date.now();
+      }
+      const serialized = JSON.stringify(st);
       try {
-        syncChannel.postMessage({ type: 'STATE_UPDATED', state: st });
+        localStorage.setItem(STORAGE_KEY, serialized);
       } catch (_) {}
+
+      if (!isApplyingRemoteState) {
+        if (syncChannel) {
+          try {
+            syncChannel.postMessage({ type: 'STATE_UPDATED', state: st });
+          } catch (_) {}
+        }
+        pushStateToCloud(st, actionName, extraPayload);
+      }
     }
-    pushStateToCloud(st, actionName, extraPayload);
-  }
-}
 
     window.addEventListener('storage', e => {
       if (e.key === STORAGE_KEY && e.newValue) {
@@ -914,8 +867,8 @@ async function pullStateFromCloud(forceApply = false) {
     }
 
     function syncTableEvent(action, payload = {}) {
-  saveState(appState, action, payload);
-}
+      saveState(appState, action, payload);
+    }
 
     function migrarAlumnosSiguienteDiaManual() {
       const siguienteFecha = getNextDayISO(appState.fechaOperativa);
