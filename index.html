@@ -687,6 +687,7 @@
       if (!Array.isArray(st.tbl_programaciones_tutor)) {
         st.tbl_programaciones_tutor = [];
       }
+      deduplicarAulasEnEstado(st);
       return st;
     }
 
@@ -957,6 +958,98 @@
 
     function getAulasPermanentesDeSede(sedeCode) {
       return appState.tbl_aulas_permanentes.filter(a => a.codigoSede === sedeCode);
+    }
+
+    function normalizarClaveAulaGrupo(codigoSede, nombreAula, grado = '') {
+      const s = String(codigoSede || '').trim().toUpperCase();
+      const a = String(nombreAula || '').trim().toUpperCase().replace(/\s+/g, ' ');
+      const g = String(grado || '').trim().toUpperCase().replace(/\s+/g, ' ');
+      return `${s}::${a}::${g}`;
+    }
+
+    function getAulasUnicasPorGrupo(codigoSede, stateObj = appState) {
+      const st = stateObj || {};
+      const alumnos = Array.isArray(st.tbl_alumnos)
+        ? st.tbl_alumnos.filter(al => String(al.codigoSede || '') === String(codigoSede || ''))
+        : [];
+
+      const conteoPorClave = new Map();
+      alumnos.forEach(al => {
+        const aula = String(al.aula || al.nombreAula || '').trim();
+        if (!aula) return;
+        const clave = normalizarClaveAulaGrupo(codigoSede, aula, al.grado || '');
+        conteoPorClave.set(clave, (conteoPorClave.get(clave) || 0) + 1);
+      });
+
+      const rawAulas = Array.isArray(st.tbl_aulas_permanentes)
+        ? st.tbl_aulas_permanentes.filter(x => String(x.codigoSede || '') === String(codigoSede || ''))
+        : (typeof getAulasPermanentesDeSede === 'function' ? getAulasPermanentesDeSede(codigoSede) : []);
+
+      const mapaUnico = new Map();
+
+      rawAulas.forEach((item, idx) => {
+        const nombreAula = String(item.nombreAula || item.aula || '').trim();
+        if (!nombreAula) return;
+        const grado = String(item.grado || item.gradoAsignado || '').trim();
+        const clave = normalizarClaveAulaGrupo(codigoSede, nombreAula, grado);
+
+        if (!mapaUnico.has(clave)) {
+          mapaUnico.set(clave, {
+            idAula: item.idAula || `AULA-${codigoSede}-${idx + 1}`,
+            codigoSede,
+            nombreAula,
+            nivel: item.nivel || 'Primaria',
+            grado,
+            horaIngreso: item.horaIngreso || item.ingresoAula || '',
+            horaSalida: item.horaSalida || item.salidaAula || '',
+            cantidadAlumnos: conteoPorClave.get(clave) || 0
+          });
+        } else {
+          const prev = mapaUnico.get(clave);
+          prev.nivel = prev.nivel || item.nivel || 'Primaria';
+          prev.grado = prev.grado || grado;
+          prev.horaIngreso = prev.horaIngreso || item.horaIngreso || item.ingresoAula || '';
+          prev.horaSalida = prev.horaSalida || item.horaSalida || item.salidaAula || '';
+          prev.cantidadAlumnos = conteoPorClave.get(clave) || prev.cantidadAlumnos || 0;
+        }
+      });
+
+      conteoPorClave.forEach((cant, clave) => {
+        if (!mapaUnico.has(clave)) {
+          const [, nombreAula, grado] = clave.split('::');
+          mapaUnico.set(clave, {
+            idAula: `AULA-${codigoSede}-${mapaUnico.size + 1}`,
+            codigoSede,
+            nombreAula,
+            nivel: 'Primaria',
+            grado: grado || '',
+            horaIngreso: '',
+            horaSalida: '',
+            cantidadAlumnos: cant
+          });
+        }
+      });
+
+      return Array.from(mapaUnico.values());
+    }
+
+    function deduplicarAulasEnEstado(st) {
+      if (!st || typeof st !== 'object') return st;
+      if (!Array.isArray(st.tbl_aulas_permanentes)) return st;
+
+      const sedesPresentes = new Set(st.tbl_aulas_permanentes.map(x => x.codigoSede).filter(Boolean));
+      const limpias = [];
+
+      sedesPresentes.forEach(sede => {
+        limpias.push(...getAulasUnicasPorGrupo(sede, st));
+      });
+
+      st.tbl_aulas_permanentes.forEach(x => {
+        if (!x.codigoSede) limpias.push(x);
+      });
+
+      st.tbl_aulas_permanentes = limpias;
+      return st;
     }
 
     document.getElementById('loginForm').addEventListener('submit', e => {
@@ -1389,6 +1482,7 @@ async function pullStateFromCloud(forceApply = false) {
       const sedeCode = getActiveSedeCode();
       const sedeCfg = getSedeConfig(sedeCode);
       const aulasSede = getAulasPermanentesDeSede(sedeCode);
+      const aulasUnicas = getAulasUnicasPorGrupo(sedeCode, appState);
       const alumnosSede = appState.tbl_alumnos.filter(a => a.codigoSede === sedeCode);
       const aulaEnEdicion = editingAulaId ? aulasSede.find(x => x.idAula === editingAulaId) : null;
 
@@ -1451,27 +1545,26 @@ async function pullStateFromCloud(forceApply = false) {
             </form>
 
             <div class="flex flex-wrap gap-2">
-              ${aulasSede.length ? aulasSede.map(au => {
-                const horAula = resolverHorarioAula(au, sedeCode);
-                return `
-                  <div class="flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs shadow-2xs">
-                    <div>
-                      <span class="font-bold text-slate-900">${au.nombreAula}</span>
-                      <span class="text-[11px] font-semibold text-indigo-700 ml-1">[${horAula.nivel}]</span>
-                      ${au.grado ? `<span class="text-[11px] text-slate-500 ml-1">(${au.grado})</span>` : ''}
-                      <span class="block text-[10px] font-mono text-emerald-800">Ingreso ${horAula.horaIngreso} &bull; Salida ${horAula.horaSalida} (${horAula.origen})</span>
+              ${aulasUnicas.length ? aulasUnicas.map(a => `
+                <div class="p-3.5 rounded-xl border border-slate-200 bg-white flex items-center justify-between gap-2">
+                  <div>
+                    <div class="text-xs font-extrabold text-slate-900">
+                      ${a.nombreAula}
+                      <span class="text-blue-700 font-semibold">[${a.nivel || 'Primaria'}]</span>
+                      ${a.grado ? `<span class="text-slate-600 font-semibold">(${a.grado})</span>` : ''}
                     </div>
-                    <button type="button" data-edit-aula="${au.idAula}"
-                      class="px-2 py-0.5 rounded bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-[11px]">
-                      Editar
-                    </button>
-                    <button type="button" data-del-aula="${au.idAula}"
-                      class="px-2 py-0.5 rounded bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold text-[11px]">
-                      Eliminar
-                    </button>
+                    <div class="text-[11px] text-slate-500 mt-0.5">
+                      ${a.horaIngreso ? `Ingreso ${a.horaIngreso}` : 'Sin ingreso'}
+                      ${a.horaSalida ? ` • Salida ${a.horaSalida}` : ''}
+                      • <strong>${a.cantidadAlumnos}</strong> alumno(s)
+                    </div>
                   </div>
-                `;
-              }).join('') : `<p class="text-xs text-slate-400">No hay aulas permanentes creadas en esta sede.</p>`}
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    <button type="button" data-edit-aula="${a.idAula}" class="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-[11px]">Editar</button>
+                    <button type="button" data-del-aula="${a.idAula}" class="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold text-[11px]">Eliminar</button>
+                  </div>
+                </div>
+              `).join('') : `<p class="text-xs text-slate-400">No hay aulas permanentes creadas en esta sede.</p>`}
             </div>
           </div>
 
@@ -1581,6 +1674,8 @@ async function pullStateFromCloud(forceApply = false) {
         const nivelSeleccionado = document.getElementById('inpNivelAula').value || getNivelDeGrado(grado);
         const ingAula = document.getElementById('inpIngresoAula').value;
         const salAula = document.getElementById('inpSalidaAula').value;
+        const horaIngreso = ingAula || '';
+        const horaSalida = salAula || '';
         const horarioPersonalizado = (ingAula && salAula)
           ? { horaIngreso: ingAula, horaSalida: salAula, diasActivos: 'Lunes a Viernes' }
           : null;
@@ -1592,28 +1687,55 @@ async function pullStateFromCloud(forceApply = false) {
             aulaObj.nombreAula = nombreAula;
             aulaObj.nivel = nivelSeleccionado;
             aulaObj.grado = grado;
+            aulaObj.horaIngreso = horaIngreso;
+            aulaObj.horaSalida = horaSalida;
             aulaObj.horarioPersonalizado = horarioPersonalizado;
             appState.tbl_alumnos.forEach(al => {
               if (al.codigoSede === sedeCode && al.aula === anteriorNombre) {
                 al.aula = nombreAula;
               }
             });
+            deduplicarAulasEnEstado(appState);
             syncTableEvent('UPDATE_AULA_PERMANENTE', { aula: aulaObj });
             showToast(`Aula permanente actualizada a "${nombreAula}" (${nivelSeleccionado}).`);
           }
           editingAulaId = null;
         } else {
-          const nuevaAula = {
-            idAula: `AUL-${sedeCode}-${Date.now().toString().slice(-4)}`,
-            codigoSede: sedeCode,
-            nombreAula,
-            nivel: nivelSeleccionado,
-            grado,
-            horarioPersonalizado
-          };
-          appState.tbl_aulas_permanentes.push(nuevaAula);
-          syncTableEvent('CREATE_AULA_PERMANENTE', { aula: nuevaAula });
-          showToast(`Aula permanente "${nombreAula}" creada en ${sedeCfg.nombreSede} (${nivelSeleccionado}).`);
+          const claveNueva = normalizarClaveAulaGrupo(sedeCode, nombreAula, grado);
+          const existenteIdx = (appState.tbl_aulas_permanentes || []).findIndex(
+            x => normalizarClaveAulaGrupo(x.codigoSede, x.nombreAula, x.grado || '') === claveNueva
+          );
+          let aulaGuardada;
+          if (existenteIdx >= 0) {
+            aulaGuardada = Object.assign(
+              {},
+              appState.tbl_aulas_permanentes[existenteIdx],
+              {
+                nombreAula,
+                nivel: nivelSeleccionado,
+                grado,
+                horaIngreso,
+                horaSalida,
+                horarioPersonalizado
+              }
+            );
+            appState.tbl_aulas_permanentes[existenteIdx] = aulaGuardada;
+          } else {
+            aulaGuardada = {
+              idAula: `AULA-${sedeCode}-${Date.now().toString().slice(-5)}`,
+              codigoSede: sedeCode,
+              nombreAula,
+              nivel: nivelSeleccionado,
+              grado,
+              horaIngreso,
+              horaSalida,
+              horarioPersonalizado
+            };
+            appState.tbl_aulas_permanentes.push(aulaGuardada);
+          }
+          deduplicarAulasEnEstado(appState);
+          syncTableEvent('CREATE_AULA_PERMANENTE', { aula: aulaGuardada });
+          showToast(`Aula permanente "${nombreAula}" guardada en ${sedeCfg.nombreSede} (${nivelSeleccionado}).`);
         }
 
         saveState();
