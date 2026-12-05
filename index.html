@@ -942,6 +942,11 @@
 
     let appState = loadState();
     startCloudSyncLoop();
+
+    if (window.location.search && window.location.search.includes('chkPerfAula=')) {
+      window.history.replaceState({}, document.title, window.location.pathname);
+    }
+
     let currentUser = null;
     let activeTab = '';
     let selectedSedeForAdmin = SEDES_Y_GRADOS[0].codigoSede;
@@ -2773,7 +2778,8 @@ async function pullStateFromCloud(forceApply = false) {
               <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-blue-100 text-blue-800">${perfilesSede.length} perfil(es)</span>
             </div>
 
-            <form id="crearPerfilSedeAulaForm" class="space-y-4 mb-5 p-4 rounded-xl bg-slate-50 border border-slate-200">
+            <form id="crearPerfilSedeAulaForm" action="javascript:void(0)" method="post" novalidate
+              class="space-y-4 mb-5 p-4 rounded-xl bg-slate-50 border border-slate-200">
               <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3">
                 <div>
                   <label class="block text-[11px] font-bold text-slate-700 mb-1">Nombre Completo</label>
@@ -2820,13 +2826,13 @@ async function pullStateFromCloud(forceApply = false) {
                 <div id="wrapCheckboxesAulas" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                   ${aulasSede.length ? aulasSede.map(a => `
                     <label class="flex items-center gap-2 p-2 rounded-lg border border-slate-200 hover:bg-blue-50/50 text-xs cursor-pointer">
-                      <input type="checkbox" name="chkPerfAula" value="${a.nombreAula}" data-grado-aula="${a.grado || ''}" class="rounded border-slate-300" />
+                      <input type="checkbox" data-chk-aula="1" value="${a.nombreAula}" data-grado-aula="${a.grado || ''}" class="rounded border-slate-300" />
                       <span class="font-bold text-slate-800">${a.nombreAula}</span>
                       ${a.grado ? `<span class="text-[11px] text-slate-500">(${a.grado})</span>` : ''}
                     </label>
                   `).join('') : `
                     <label class="flex items-center gap-2 p-2 rounded-lg border border-slate-200 text-xs">
-                      <input type="checkbox" name="chkPerfAula" value="Aula General" data-grado-aula="" checked class="rounded border-slate-300" />
+                      <input type="checkbox" data-chk-aula="1" value="Aula General" data-grado-aula="" checked class="rounded border-slate-300" />
                       <span class="font-bold text-slate-800">Aula General</span>
                     </label>
                   `}
@@ -3166,9 +3172,11 @@ async function pullStateFromCloud(forceApply = false) {
       if (formCrearPerf) {
         formCrearPerf.addEventListener('submit', e => {
           e.preventDefault();
+          e.stopPropagation();
+
           const nombre = (document.getElementById('inpPerfNombre')?.value || '').trim();
           const usuario = (document.getElementById('inpPerfUsuario')?.value || '').trim().toLowerCase();
-          const clave = document.getElementById('inpPerfClave')?.value || '';
+          const clave = (document.getElementById('inpPerfClave')?.value || '').trim();
           const perfil = document.getElementById('inpPerfRol')?.value || 'TUTOR_AULA';
           const permisosAcceso = getPermisosDesdeFormulario();
           const gradoAsignado = perfil === 'ADMINISTRADOR'
@@ -3176,7 +3184,7 @@ async function pullStateFromCloud(forceApply = false) {
             : (document.getElementById('inpPerfGrado')?.value || '');
 
           const selAulas = perfil === 'TUTOR_AULA'
-            ? Array.from(document.querySelectorAll('input[name="chkPerfAula"]:checked')).map(c => c.value)
+            ? Array.from(document.querySelectorAll('input[data-chk-aula="1"]:checked')).map(c => c.value)
             : [];
 
           const puertaAsignada = perfil === 'TUTOR_PUERTA'
@@ -3184,7 +3192,7 @@ async function pullStateFromCloud(forceApply = false) {
             : '';
 
           if (!nombre || !usuario || !clave) {
-            showToast('Complete Nombre, Usuario y Contraseña.');
+            showToast('Complete Nombre Completo, Usuario y Contraseña.');
             return;
           }
           if (perfil === 'TUTOR_PUERTA' && !puertaAsignada) {
@@ -3221,10 +3229,18 @@ async function pullStateFromCloud(forceApply = false) {
             appState.accessProfiles.push(nuevoPerfil);
           }
 
-          lastPushedSerialized = JSON.stringify(appState);
+          if (typeof lastPushedSerialized !== 'undefined') {
+            lastPushedSerialized = JSON.stringify(appState);
+          }
           saveState(appState, 'UPSERT_PERFIL_SEDE_AULA', { perfil: nuevoPerfil });
+
+          // Limpiar URL si tenía query params previos
+          if (window.location.search) {
+            window.history.replaceState({}, document.title, window.location.pathname);
+          }
+
           renderCurrentTab();
-          showToast(`Perfil "${usuario}" (${perfil}) guardado en ${sedeCfg.codigoSede}.`);
+          showToast(`Perfil "${usuario}" (${perfil}) guardado y enviado a la hoja.`);
         });
       }
 
