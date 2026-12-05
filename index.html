@@ -2915,6 +2915,51 @@ async function pullStateFromCloud(forceApply = false) {
             </div>
           </div>
 
+<div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+              <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+                <div>
+                  <h2 class="text-base font-extrabold text-slate-900">Creación Masiva de Perfiles Adicionales (Administrador)</h2>
+                  <p class="text-xs text-slate-500">
+                    Agregue múltiples usuarios desde Excel/CSV o texto sin borrar los perfiles existentes. Se guardan automáticamente en la hoja de cálculo.
+                  </p>
+                </div>
+                <button id="btnDescargarPlantillaPerfiles" type="button"
+                  class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold border border-slate-300">
+                  Descargar Plantilla Excel
+                </button>
+              </div>
+
+              <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-4">
+                <div class="p-4 rounded-xl bg-slate-50 border border-slate-200">
+                  <label class="block text-xs font-bold text-slate-700 mb-1">1. Subir archivo Excel (.xlsx, .xls) o CSV</label>
+                  <p class="text-[11px] text-slate-500 mb-2.5">
+                    Columnas: <strong>Usuario</strong>, <strong>Nombre</strong>, <strong>Perfil</strong> (TUTOR_AULA / TUTOR_PUERTA / ADMINISTRADOR), <strong>Sede</strong> (ej. S01), <strong>Grado</strong>, <strong>Aulas</strong> (separadas por ;), <strong>Puerta</strong>, <strong>Clave</strong>.
+                  </p>
+                  <input id="inpBulkPerfilesFile" type="file" accept=".xlsx,.xls,.csv"
+                    class="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-blue-50 file:text-blue-800 hover:file:bg-blue-100 cursor-pointer" />
+                </div>
+
+                <div class="p-4 rounded-xl bg-slate-50 border border-slate-200">
+                  <label class="block text-xs font-bold text-slate-700 mb-1">2. O pegar líneas (una por usuario)</label>
+                  <p class="text-[11px] text-slate-500 mb-2">
+                    Formato: <span class="font-mono">usuario, Nombre Apellido, TUTOR_AULA, S01, 3° Grado A, Aula 101;Aula 102, , Clave123!</span>
+                  </p>
+                  <textarea id="txtBulkPerfilesRaw" rows="3" placeholder="prof.lopez, Prof. Luis López, TUTOR_AULA, S01, 3° Grado A, Aula 101, , Aula2026!&#10;puerta.norte, Coord. Ana Ruiz, TUTOR_PUERTA, S01, 3° Grado A, , Puerta Principal, Puerta2026!"
+                    class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-mono"></textarea>
+                </div>
+              </div>
+
+              <div class="flex items-center justify-between gap-3">
+                <span class="text-[11px] text-slate-500">
+                  Si un usuario ya existe, se conservan sus datos base y se actualizan sus asignaciones/permisos; los nuevos se añaden como adicionales.
+                </span>
+                <button id="btnProcesarBulkPerfiles" type="button"
+                  class="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow shrink-0">
+                  Crear Perfiles Masivamente y Guardar en Hoja
+                </button>
+              </div>
+            </div>
+
           <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
             <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
               <div>
@@ -3203,6 +3248,191 @@ async function pullStateFromCloud(forceApply = false) {
           showToast('Programación eliminada.');
         });
       });
+
+      if (esAdminGlobal) {
+        const registrarLotePerfilesAdicionales = filasRaw => {
+          if (!Array.isArray(filasRaw) || !filasRaw.length) {
+            showToast('No se encontraron filas válidas para crear perfiles.');
+            return;
+          }
+
+          let creados = 0;
+          let actualizados = 0;
+
+          filasRaw.forEach((raw, idx) => {
+            const norm = Object.fromEntries(
+              Object.entries(raw).map(([k, v]) => [String(k || '').trim().toLowerCase(), String(v ?? '').trim()])
+            );
+
+            const usuario = (norm['usuario'] || norm['user'] || '').toLowerCase();
+            const nombre = norm['nombre'] || norm['nombre completo'] || '';
+            if (!usuario && !nombre) return;
+
+            const usuarioFinal = usuario || `user.${sedeCode.toLowerCase()}.${Date.now().toString().slice(-4)}.${idx + 1}`;
+            const nombreFinal = nombre || usuarioFinal;
+
+            const rolRaw = (norm['perfil'] || norm['rol'] || 'TUTOR_AULA').toUpperCase();
+            const perfilFinal = ['ADMINISTRADOR', 'TUTOR_PUERTA', 'TUTOR_AULA'].includes(rolRaw)
+              ? rolRaw
+              : 'TUTOR_AULA';
+
+            const sedeCodRaw = (norm['sede'] || norm['codigosede'] || norm['código sede'] || sedeCode).toUpperCase().slice(0, 3);
+            const sedeObj = SEDE_MAP[sedeCodRaw] || sedeCfg;
+            const verTodas = perfilFinal === 'ADMINISTRADOR' && (
+              ['TODAS', 'ALL', 'GLOBAL'].includes((norm['sede'] || '').toUpperCase()) ||
+              ['SI', 'SÍ', 'TRUE', '1'].includes((norm['vertodassedes'] || norm['todas las sedes'] || '').toUpperCase())
+            );
+
+            const gradoAsignado = perfilFinal === 'ADMINISTRADOR'
+              ? ''
+              : (norm['grado'] || norm['gradoasignado'] || (sedeObj.grados && sedeObj.grados[0]) || '');
+
+            const aulasStr = norm['aulas'] || norm['aulasasignadas'] || norm['aula'] || '';
+            const aulasAsignadas = perfilFinal === 'TUTOR_AULA'
+              ? Array.from(new Set(
+                  aulasStr.split(/[;|,]/).map(s => s.trim()).filter(Boolean)
+                ))
+              : [];
+
+            const puertaAsignada = perfilFinal === 'TUTOR_PUERTA'
+              ? (norm['puerta'] || norm['puertaasignada'] || 'Puerta Principal')
+              : '';
+
+            const clave = norm['clave'] || norm['contraseña'] || norm['password'] || (
+              perfilFinal === 'ADMINISTRADOR'
+                ? 'Admin2026!'
+                : (perfilFinal === 'TUTOR_PUERTA' ? `Puerta${sedeObj.codigoSede}!` : `Aula${sedeObj.codigoSede}!`)
+            );
+
+            const permisosAcceso = getDefaultPermisosPorPerfil(perfilFinal, sedeObj.codigoSede);
+            if (verTodas) permisosAcceso.verTodasLasSedes = true;
+
+            const existingIdx = appState.accessProfiles.findIndex(
+              p => String(p.usuario || '').toLowerCase() === usuarioFinal
+            );
+
+            const objPerfil = {
+              codigoPerfil: existingIdx >= 0
+                ? appState.accessProfiles[existingIdx].codigoPerfil
+                : `PERF-${sedeObj.codigoSede}-${Date.now().toString().slice(-4)}-${idx + 1}`,
+              usuario: usuarioFinal,
+              clave,
+              perfil: perfilFinal,
+              nombre: nombreFinal,
+              codigoSede: verTodas ? 'TODAS' : sedeObj.codigoSede,
+              nombreSede: verTodas ? 'Todas las Sedes' : sedeObj.nombreSede,
+              gradoAsignado,
+              aulasAsignadas,
+              puertaAsignada,
+              permisosAcceso,
+              estado: 'ACTIVO'
+            };
+
+            if (existingIdx >= 0) {
+              appState.accessProfiles[existingIdx] = Object.assign({}, appState.accessProfiles[existingIdx], objPerfil);
+              actualizados++;
+            } else {
+              appState.accessProfiles.push(objPerfil);
+              creados++;
+            }
+          });
+
+          if (!creados && !actualizados) {
+            showToast('No se procesó ningún perfil. Revise los datos ingresados.');
+            return;
+          }
+
+          ensureStateExtensions(appState);
+          saveState(appState, 'BULK_CREATE_PERFILES', {
+            codigoSede: sedeCode,
+            creados,
+            actualizados,
+            totalPerfiles: appState.accessProfiles.length
+          });
+          renderCurrentTab();
+          showToast(`Listo: ${creados} perfil(es) nuevo(s) creado(s) y ${actualizados} actualizado(s) en la hoja.`);
+        };
+
+        const btnPlantilla = document.getElementById('btnDescargarPlantillaPerfiles');
+        if (btnPlantilla && typeof XLSX !== 'undefined') {
+          btnPlantilla.addEventListener('click', () => {
+            const sample = [
+              {
+                Usuario: `aula.${sedeCode.toLowerCase()}.extra1`,
+                Nombre: 'Prof. Elena Vargas',
+                Perfil: 'TUTOR_AULA',
+                Sede: sedeCode,
+                Grado: (sedeCfg.grados && sedeCfg.grados[0]) || '3° Grado A',
+                Aulas: 'Aula 101',
+                Puerta: '',
+                Clave: 'Aula2026!'
+              },
+              {
+                Usuario: `puerta.${sedeCode.toLowerCase()}.extra1`,
+                Nombre: 'Coord. Carlos Díaz',
+                Perfil: 'TUTOR_PUERTA',
+                Sede: sedeCode,
+                Grado: (sedeCfg.grados && sedeCfg.grados[0]) || '3° Grado A',
+                Aulas: '',
+                Puerta: 'Puerta Principal',
+                Clave: 'Puerta2026!'
+              }
+            ];
+            const ws = XLSX.utils.json_to_sheet(sample);
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, 'Perfiles_Adicionales');
+            XLSX.writeFile(wb, `plantilla_perfiles_${sedeCode}.xlsx`);
+          });
+        }
+
+        const inpBulkFile = document.getElementById('inpBulkPerfilesFile');
+        if (inpBulkFile) {
+          inpBulkFile.addEventListener('change', e => {
+            const file = e.target.files && e.target.files[0];
+            if (!file || typeof XLSX === 'undefined') return;
+            const reader = new FileReader();
+            reader.onload = evt => {
+              try {
+                const data = new Uint8Array(evt.target.result);
+                const wb = XLSX.read(data, { type: 'array' });
+                const ws = wb.Sheets[wb.SheetNames[0]];
+                const rows = XLSX.utils.sheet_to_json(ws, { defval: '' });
+                registrarLotePerfilesAdicionales(rows);
+              } catch (_) {
+                showToast('No se pudo leer el archivo de perfiles.');
+              }
+            };
+            reader.readAsArrayBuffer(file);
+          });
+        }
+
+        const btnBulk = document.getElementById('btnProcesarBulkPerfiles');
+        if (btnBulk) {
+          btnBulk.addEventListener('click', () => {
+            const rawText = (document.getElementById('txtBulkPerfilesRaw')?.value || '').trim();
+            if (!rawText) {
+              showToast('Seleccione un archivo Excel/CSV o pegue al menos una línea de perfil.');
+              return;
+            }
+            const lines = rawText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+            const parsedRows = lines.map(line => {
+              const sep = line.includes('\t') ? '\t' : ',';
+              const cols = line.split(sep).map(c => c.trim());
+              return {
+                Usuario: cols[0] || '',
+                Nombre: cols[1] || '',
+                Perfil: cols[2] || 'TUTOR_AULA',
+                Sede: cols[3] || sedeCode,
+                Grado: cols[4] || '',
+                Aulas: cols[5] || '',
+                Puerta: cols[6] || '',
+                Clave: cols[7] || ''
+              };
+            });
+            registrarLotePerfilesAdicionales(parsedRows);
+          });
+        }
+      }
     }
   </script>
 </body>
