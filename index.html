@@ -2070,15 +2070,21 @@ let editingPerfilCode = null;
       return partes.some(p => p.includes(q)) || String(nombreCompleto || '').toLowerCase().includes(q);
     }
 
+    function tieneGradoEspecificoAsignado(gradoAsignado) {
+      const g = String(gradoAsignado || '').trim().toLowerCase();
+      if (!g) return false;
+      return !['todos', 'todos los grados', 'all', 'ninguno', 'sin grado'].includes(g);
+    }
+
     function getAlumnosVisiblesParaUsuario(userObj) {
       if (!userObj) return [];
-      let lista = appState.tbl_alumnos.filter(a => a.codigoSede === userObj.codigoSede);
-      if (userObj.gradoAsignado) {
-        lista = lista.filter(a => a.grado === userObj.gradoAsignado);
+      let lista = (appState.tbl_alumnos || []).filter(a => a.codigoSede === userObj.codigoSede);
+      if (tieneGradoEspecificoAsignado(userObj.gradoAsignado)) {
+        lista = lista.filter(a => String(a.grado || '').trim() === String(userObj.gradoAsignado).trim());
       }
       if (userObj.perfil === 'TUTOR_AULA' && Array.isArray(userObj.aulasAsignadas) && userObj.aulasAsignadas.length > 0) {
-        const setAulas = new Set(userObj.aulasAsignadas);
-        lista = lista.filter(a => setAulas.has(a.aula));
+        const setAulas = new Set(userObj.aulasAsignadas.map(x => String(x).trim().toLowerCase()));
+        lista = lista.filter(a => setAulas.has(String(a.aula || '').trim().toLowerCase()));
       }
       return lista;
     }
