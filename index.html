@@ -2106,11 +2106,6 @@ let editingPerfilCode = null;
         ...alumnosSede.map(a => a.aula).filter(Boolean)
       ]));
 
-      const aulasDisponibles = Array.from(new Set([
-        ...aulasSede.map(au => au.nombreAula).filter(Boolean),
-        ...alumnosSede.map(a => a.aula).filter(Boolean)
-      ]));
-
       const alumnosFiltrados = alumnosSede.filter(a => {
         if (!coincideApellido(a.nombreAlumno, tutorPuertaApellidoQuery)) return false;
         if (tutorPuertaGradoFilter && a.grado !== tutorPuertaGradoFilter) return false;
