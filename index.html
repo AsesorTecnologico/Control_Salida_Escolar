@@ -1265,9 +1265,19 @@ async function pullStateFromCloud(forceApply = false) {
 
       ensureStateExtensions(appState);
       const perfilNormalizado = appState.accessProfiles.find(
-        p => String(p.usuario || '').toLowerCase() === String(acc.usuario || '').toLowerCase()
+        p => String(p.usuario || '').trim().toLowerCase() === String(acc.usuario || '').trim().toLowerCase()
       );
-      currentUser = Object.assign({}, acc, perfilNormalizado || {});
+      currentUser = Object.assign(
+        {},
+        acc,
+        perfilNormalizado || {},
+        {
+          gradoAsignado: (perfilNormalizado && perfilNormalizado.gradoAsignado) || acc.gradoAsignado || '',
+          aulasAsignadas: (perfilNormalizado && Array.isArray(perfilNormalizado.aulasAsignadas))
+            ? perfilNormalizado.aulasAsignadas
+            : (Array.isArray(acc.aulasAsignadas) ? acc.aulasAsignadas : [])
+        }
+      );
 
       const tabs = getTabsForRole(acc.perfil);
       activeTab = tabs[0].id;
@@ -2086,37 +2096,88 @@ let editingPerfilCode = null;
       return !['todos', 'todos los grados', 'all', 'ninguno', 'sin grado', 'general'].includes(g);
     }
 
+    function normalizarTextoComparacion(val) {
+      return String(val || '')
+        .trim()
+        .toLowerCase()
+        .replace(/[°º]/g, '°')
+        .replace(/\s+/g, ' ');
+    }
+
+    function normalizarGradoClave(val) {
+      return normalizarTextoComparacion(val)
+        .replace(/\b(1er|1ro|primer)\b/g, '1°')
+        .replace(/\b(2do|segundo)\b/g, '2°')
+        .replace(/\b(3er|3ro|tercer)\b/g, '3°')
+        .replace(/\b(4to|cuarto)\b/g, '4°')
+        .replace(/\b(5to|quinto)\b/g, '5°')
+        .replace(/\b(6to|sexto)\b/g, '6°');
+    }
+
+    function normalizarTextoComparacion(val) {
+      return String(val || '')
+        .trim()
+        .toLowerCase()
+        .replace(/[°º]/g, '°')
+        .replace(/\s+/g, ' ');
+    }
+
+    function normalizarGradoClave(val) {
+      return normalizarTextoComparacion(val)
+        .replace(/\b(1er|1ro|primer)\b/g, '1°')
+        .replace(/\b(2do|segundo)\b/g, '2°')
+        .replace(/\b(3er|3ro|tercer)\b/g, '3°')
+        .replace(/\b(4to|cuarto)\b/g, '4°')
+        .replace(/\b(5to|quinto)\b/g, '5°')
+        .replace(/\b(6to|sexto)\b/g, '6°');
+    }
+
+    function tieneGradoEspecificoAsignado(gradoAsignado) {
+      const g = normalizarTextoComparacion(gradoAsignado);
+      if (!g) return false;
+      return !['todos', 'todos los grados', 'all', 'ninguno', 'sin grado', 'general'].includes(g);
+    }
+
     function getAlumnosVisiblesParaUsuario(userObj) {
       if (!userObj) return [];
+
       if (userObj.perfil === 'ADMINISTRADOR' && (!userObj.codigoSede || userObj.codigoSede === 'TODAS')) {
         return Array.isArray(appState.tbl_alumnos) ? appState.tbl_alumnos : [];
       }
 
+      const sedeUsuario = normalizarTextoComparacion(userObj.codigoSede);
       let lista = (appState.tbl_alumnos || []).filter(
-        a => String(a.codigoSede || '').trim() === String(userObj.codigoSede || '').trim()
+        a => normalizarTextoComparacion(a.codigoSede) === sedeUsuario
       );
 
-      if (tieneGradoEspecificoAsignado(userObj.gradoAsignado)) {
-        const gradoObjetivo = normalizarTextoFiltro(userObj.gradoAsignado);
-        lista = lista.filter(a => normalizarTextoFiltro(a.grado) === gradoObjetivo);
-      }
+      const tieneGrado = tieneGradoEspecificoAsignado(userObj.gradoAsignado);
+      const gradoClaveUsuario = tieneGrado ? normalizarGradoClave(userObj.gradoAsignado) : '';
 
-      const aulasAsignadas = Array.isArray(userObj.aulasAsignadas)
-        ? userObj.aulasAsignadas.map(x => normalizarTextoFiltro(x)).filter(Boolean)
+      const aulasUsuario = Array.isArray(userObj.aulasAsignadas)
+        ? userObj.aulasAsignadas.map(x => normalizarTextoComparacion(x)).filter(Boolean)
         : [];
 
+      if (tieneGrado) {
+        lista = lista.filter(a => normalizarGradoClave(a.grado) === gradoClaveUsuario);
+      }
+
       if (userObj.perfil === 'TUTOR_AULA') {
-        if (aulasAsignadas.length > 0) {
-          const setAulas = new Set(aulasAsignadas);
-          lista = lista.filter(a => setAulas.has(normalizarTextoFiltro(a.aula)));
-        } else if (!tieneGradoEspecificoAsignado(userObj.gradoAsignado)) {
+        if (aulasUsuario.length > 0) {
+          const setAulas = new Set(aulasUsuario);
+          // Si también tiene grado asignado, filtramos por aula y grado (y si no hay match por nombre exacto de aula, no mostramos de otro grado)
+          const porAula = lista.filter(a => setAulas.has(normalizarTextoComparacion(a.aula)));
+          lista = porAula;
+        } else if (!tieneGrado) {
+          // Si es TUTOR_AULA sin grado ni aula asignada, no muestra alumnos de otras aulas
           return [];
         }
       }
 
-      if (userObj.perfil === 'TUTOR_PUERTA' && aulasAsignadas.length > 0) {
-        const setAulasPuerta = new Set(aulasAsignadas);
-        lista = lista.filter(a => setAulasPuerta.has(normalizarTextoFiltro(a.aula)));
+      if (userObj.perfil === 'TUTOR_PUERTA') {
+        if (aulasUsuario.length > 0) {
+          const setAulasPuerta = new Set(aulasUsuario);
+          lista = lista.filter(a => setAulasPuerta.has(normalizarTextoComparacion(a.aula)));
+        }
       }
 
       return lista;
@@ -2927,11 +2988,6 @@ function getDefaultPermisosPorPerfil(perfil = 'TUTOR_AULA', codigoSede = '') {
       };
     }
 
-
-
-
-
-
     function renderPerfilesYProgramacionesAdmin(container) {
       ensureStateExtensions(appState);
 
@@ -3422,9 +3478,11 @@ function getDefaultPermisosPorPerfil(perfil = 'TUTOR_AULA', codigoSede = '') {
           const perfil = document.getElementById('inpPerfRol')?.value || 'TUTOR_AULA';
           const permisosAcceso = getPermisosDesdeFormulario();
 
-          const gradoRawPuerta = (document.getElementById('inpPerfGrado')?.value || '').trim();
+          // AQUÍ VA EL CÓDIGO:
+          const gradoRaw = (document.getElementById('inpPerfGrado')?.value || '').trim();
           const gradoAsignado = perfil === 'ADMINISTRADOR'
             ? ''
+            : (tieneGradoEspecificoAsignado(gradoRaw) ? gradoRaw : '');
             : (perfil === 'TUTOR_PUERTA' && (!gradoRawPuerta || gradoRawPuerta.toLowerCase().includes('todos'))
               ? ''
                 : gradoRawPuerta);
