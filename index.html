@@ -1725,6 +1725,28 @@ let editingPerfilCode = null;
           const clave = (document.getElementById('inpPerfClave')?.value || '').trim();
           const perfil = document.getElementById('inpPerfRol')?.value || 'TUTOR_AULA';
           const permisosAcceso = getPermisosDesdeFormulario();
+
+
+          // Más abajo encontrarás el submit del formulario:
+      if (formCrearPerf) {
+        formCrearPerf.addEventListener('submit', e => {
+          e.preventDefault();
+          e.stopPropagation();
+
+          const nombre = (document.getElementById('inpPerfNombre')?.value || '').trim();
+          const usuario = (document.getElementById('inpPerfUsuario')?.value || '').trim().toLowerCase();
+          const clave = (document.getElementById('inpPerfClave')?.value || '').trim();
+          const perfil = document.getElementById('inpPerfRol')?.value || 'TUTOR_AULA';
+          const permisosAcceso = getPermisosDesdeFormulario();
+
+          // AQUÍ ES DONDE VA:
+          const gradoRaw = (document.getElementById('inpPerfGrado')?.value || '').trim();
+          const gradoAsignado = perfil === 'ADMINISTRADOR'
+            ? ''
+            : (tieneGradoEspecificoAsignado(gradoRaw) ? gradoRaw : '');
+
+
+
           const gradoAsignado = perfil === 'ADMINISTRADOR'
             ? ''
             : (document.getElementById('inpPerfGrado')?.value || '');
@@ -3479,10 +3501,10 @@ function getDefaultPermisosPorPerfil(perfil = 'TUTOR_AULA', codigoSede = '') {
           const permisosAcceso = getPermisosDesdeFormulario();
 
           // AQUÍ VA EL CÓDIGO:
-          const gradoRaw = (document.getElementById('inpPerfGrado')?.value || '').trim();
-          const gradoAsignado = perfil === 'ADMINISTRADOR'
-            ? ''
-            : (tieneGradoEspecificoAsignado(gradoRaw) ? gradoRaw : '');
+const gradoRaw = (document.getElementById('inpPerfGrado')?.value || '').trim();
+       const gradoAsignado = perfil === 'ADMINISTRADOR'
+         ? ''
+         : (tieneGradoEspecificoAsignado(gradoRaw) ? gradoRaw : '');
             : (perfil === 'TUTOR_PUERTA' && (!gradoRawPuerta || gradoRawPuerta.toLowerCase().includes('todos'))
               ? ''
                 : gradoRawPuerta);
