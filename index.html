@@ -1279,6 +1279,22 @@ async function pullStateFromCloud(forceApply = false) {
       return String(userObj.aulasAsignadas[0] || '').trim();
     }
 
+    function syncCurrentUserFromState() {
+  if (!currentUser || !appState || !Array.isArray(appState.accessProfiles)) return;
+  const perfilNorm = appState.accessProfiles.find(
+    p => String(p.usuario || '').trim().toLowerCase() === String(currentUser.usuario || '').trim().toLowerCase()
+  );
+  if (!perfilNorm) return;
+
+  currentUser = Object.assign({}, currentUser, perfilNorm, {
+    gradoAsignado: perfilNorm.gradoAsignado || '',
+    aulasAsignadas: Array.isArray(perfilNorm.aulasAsignadas) ? perfilNorm.aulasAsignadas : []
+  });
+}
+
+
+
+
     function enterApp(acc) {
       currentUser = acc;
       editingAulaId = null;
@@ -2112,13 +2128,18 @@ function esProcesoTerminado(alumno) {
       ]));
 
       const aulasAsignadasNorm = new Set(
-        (currentUser.aulasAsignadas || []).map(x => normalizarTextoComparacion(x)).filter(Boolean)
-      );
+  (currentUser.aulasAsignadas || []).map(x => normalizarTextoComparacion(x)).filter(Boolean)
+);
 
-      const aulasDisponibles = Array.from(new Set([
-        ...aulasSede.map(au => au.nombreAula).filter(Boolean),
-        ...alumnosSede.map(a => a.aula).filter(Boolean)
-      ]));
+const aulasDisponibles = (currentUser.perfil !== 'ADMINISTRADOR' && aulasAsignadasNorm.size > 0)
+  ? Array.from(new Set([
+      ...aulasSede.map(au => au.nombreAula).filter(Boolean),
+      ...alumnosSede.map(a => a.aula).filter(Boolean)
+    ])).filter(au => aulasAsignadasNorm.has(normalizarTextoComparacion(au)))
+  : Array.from(new Set([
+      ...aulasSede.map(au => au.nombreAula).filter(Boolean),
+      ...alumnosSede.map(a => a.aula).filter(Boolean)
+    ]));
 
       const alumnosFiltrados = alumnosSede.filter(a => {
         if (!coincideApellido(a.nombreAlumno, tutorPuertaApellidoQuery)) return false;
