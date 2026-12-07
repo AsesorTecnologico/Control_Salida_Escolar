@@ -1668,6 +1668,132 @@ async function pullStateFromCloud(forceApply = false) {
         </div>
       `;
 
+
+let editingPerfilCode = null;
+      const formCrearPerf = document.getElementById('crearPerfilSedeAulaForm');
+      const btnSubmitPerf = formCrearPerf ? formCrearPerf.querySelector('button[type="submit"]') : null;
+
+      container.querySelectorAll('[data-edit-perf]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const perf = appState.accessProfiles.find(p => p.codigoPerfil === btn.dataset.editPerf);
+          if (!perf) return;
+
+          editingPerfilCode = perf.codigoPerfil;
+          document.getElementById('inpPerfNombre').value = perf.nombre || '';
+          document.getElementById('inpPerfUsuario').value = perf.usuario || '';
+          document.getElementById('inpPerfClave').value = perf.clave || 'Acceso2026!';
+          if (selRolPerf) {
+            selRolPerf.value = perf.perfil || 'TUTOR_AULA';
+            syncDestinoInputByRole(false);
+          }
+          if (selGradoPerf && perf.gradoAsignado) {
+            selGradoPerf.value = perf.gradoAsignado;
+          }
+          if (inpPuertaPerf) {
+            inpPuertaPerf.value = perf.puertaAsignada || '';
+          }
+          if (wrapCheckAulas) {
+            const aulasSet = new Set((perf.aulasAsignadas || []).map(x => String(x).trim().toLowerCase()));
+            wrapCheckAulas.querySelectorAll('input[data-chk-aula="1"]').forEach(chk => {
+              chk.checked = aulasSet.has(String(chk.value || '').trim().toLowerCase());
+            });
+          }
+          setPermisosEnFormulario(perf.permisosAcceso || getDefaultPermisosPorPerfil(perf.perfil, perf.codigoSede));
+          if (btnSubmitPerf) btnSubmitPerf.textContent = 'Actualizar Perfil';
+          formCrearPerf?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          showToast(`Editando perfil "${perf.usuario}".`);
+        });
+      });
+
+      if (formCrearPerf) {
+        formCrearPerf.addEventListener('submit', e => {
+          e.preventDefault();
+          e.stopPropagation();
+
+          const nombre = (document.getElementById('inpPerfNombre')?.value || '').trim();
+          const usuario = (document.getElementById('inpPerfUsuario')?.value || '').trim().toLowerCase();
+          const clave = (document.getElementById('inpPerfClave')?.value || '').trim();
+          const perfil = document.getElementById('inpPerfRol')?.value || 'TUTOR_AULA';
+          const permisosAcceso = getPermisosDesdeFormulario();
+          const gradoAsignado = perfil === 'ADMINISTRADOR'
+            ? ''
+            : (document.getElementById('inpPerfGrado')?.value || '');
+
+          const selAulas = perfil === 'TUTOR_AULA'
+            ? Array.from(document.querySelectorAll('input[data-chk-aula="1"]:checked')).map(c => c.value)
+            : [];
+
+          const puertaAsignada = perfil === 'TUTOR_PUERTA'
+            ? (document.getElementById('inpPerfPuerta')?.value || '').trim()
+            : '';
+
+          if (!nombre || !usuario || !clave) {
+            showToast('Complete Nombre Completo, Usuario y Contraseña.');
+            return;
+          }
+          if (perfil === 'TUTOR_PUERTA' && !puertaAsignada) {
+            showToast('Ingrese la puerta asignada para el perfil de puerta.');
+            return;
+          }
+
+          ensureStateExtensions(appState);
+
+          const idxByEdit = editingPerfilCode
+            ? appState.accessProfiles.findIndex(p => p.codigoPerfil === editingPerfilCode)
+            : -1;
+          const idxByUser = appState.accessProfiles.findIndex(
+            p => String(p.usuario || '').trim().toLowerCase() === usuario
+          );
+          const targetIdx = idxByEdit >= 0 ? idxByEdit : idxByUser;
+
+          const esGlobalAdmin = perfil === 'ADMINISTRADOR' && permisosAcceso.verTodasLasSedes;
+          const codigoFinal = targetIdx >= 0
+            ? appState.accessProfiles[targetIdx].codigoPerfil
+            : `PERF-${sedeCode}-${Date.now().toString().slice(-5)}`;
+
+          const perfilGuardado = {
+            codigoPerfil: codigoFinal,
+            usuario,
+            clave,
+            perfil,
+            nombre,
+            codigoSede: esGlobalAdmin ? 'TODAS' : sedeCode,
+            nombreSede: esGlobalAdmin ? 'Todas las Sedes' : sedeCfg.nombreSede,
+            gradoAsignado,
+            aulasAsignadas: Array.from(new Set(selAulas)),
+            puertaAsignada,
+            permisosAcceso,
+            estado: targetIdx >= 0 ? (appState.accessProfiles[targetIdx].estado || 'ACTIVO') : 'ACTIVO'
+          };
+
+          if (targetIdx >= 0) {
+            appState.accessProfiles[targetIdx] = Object.assign({}, appState.accessProfiles[targetIdx], perfilGuardado);
+          } else {
+            appState.accessProfiles.push(perfilGuardado);
+          }
+
+          editingPerfilCode = null;
+          if (btnSubmitPerf) btnSubmitPerf.textContent = 'Crear y Guardar Perfil';
+
+          if (window.location.search) {
+            window.history.replaceState({}, document.title, window.location.pathname);
+          }
+          if (typeof lastPushedSerialized !== 'undefined') {
+            lastPushedSerialized = JSON.stringify(appState);
+          }
+
+          saveState(appState, 'UPSERT_PERFIL_SEDE_AULA', { perfil: perfilGuardado });
+          renderCurrentTab();
+          showToast(targetIdx >= 0
+            ? `Perfil "${usuario}" actualizado y guardado en la hoja.`
+            : `Perfil "${usuario}" creado y guardado en la hoja.`);
+        });
+      }
+
+
+
+
+
       bindAdminSedeSelector(container);
 
       document.getElementById('aulaSedeForm').addEventListener('submit', e => {
@@ -2748,6 +2874,64 @@ async function pullStateFromCloud(forceApply = false) {
       const tutoresSede = appState.accessProfiles.filter(
         p => p.codigoSede === sedeCode && (p.perfil === 'TUTOR_AULA' || p.perfil === 'TUTOR_PUERTA')
       );
+
+      const formProgTutor = document.getElementById('progTutorForm');
+      if (formProgTutor) {
+        formProgTutor.addEventListener('submit', e => {
+          e.preventDefault();
+          e.stopPropagation();
+
+          ensureStateExtensions(appState);
+          if (!Array.isArray(appState.tbl_programaciones_tutor)) {
+            appState.tbl_programaciones_tutor = [];
+          }
+
+          const usuarioTutor = (document.getElementById('selProgTutor')?.value || '').trim();
+          const aula = (document.getElementById('selProgAula')?.value || '').trim();
+          const diasTurno = (document.getElementById('inpProgDias')?.value || '').trim();
+          const horaIngreso = (document.getElementById('inpProgIngreso')?.value || '').trim();
+          const horaSalida = (document.getElementById('inpProgSalida')?.value || '').trim();
+
+          if (!usuarioTutor) {
+            showToast('Seleccione o cree un tutor en esta sede antes de agregar la programación.');
+            return;
+          }
+          if (!aula || !diasTurno || !horaIngreso || !horaSalida) {
+            showToast('Complete Aula, Días/Turno, Hora Ingreso y Hora Salida.');
+            return;
+          }
+
+          const tutorObj = appState.accessProfiles.find(
+            p => String(p.usuario || '').trim().toLowerCase() === usuarioTutor.toLowerCase()
+          );
+
+          const prog = {
+            idProgramacion: `PRG-${sedeCode}-${Date.now().toString().slice(-5)}`,
+            codigoSede: sedeCode,
+            nombreSede: sedeCfg.nombreSede,
+            usuarioTutor: tutorObj ? tutorObj.usuario : usuarioTutor,
+            nombreTutor: tutorObj ? tutorObj.nombre : usuarioTutor,
+            aula,
+            diasTurno,
+            horaIngreso,
+            horaSalida
+          };
+
+          appState.tbl_programaciones_tutor.unshift(prog);
+          if (typeof lastPushedSerialized !== 'undefined') {
+            lastPushedSerialized = JSON.stringify(appState);
+          }
+          saveState(appState, 'ADD_PROGRAMACION_TUTOR', { programacion: prog });
+          renderCurrentTab();
+          showToast(`Programación guardada para ${prog.nombreTutor} (${aula}).`);
+        });
+      }
+
+
+
+
+
+
       const programacionesSede = appState.tbl_programaciones_tutor.filter(pr => pr.codigoSede === sedeCode);
       const gradosSede = (sedeCfg.grados && sedeCfg.grados.length)
         ? sedeCfg.grados
@@ -2931,6 +3115,24 @@ async function pullStateFromCloud(forceApply = false) {
                         <td class="px-3 py-2.5">
                           <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${p.estado === 'ACTIVO' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-700'}">${p.estado}</span>
                         </td>
+                      <td class="px-3 py-2.5 text-right space-x-1.5 whitespace-nowrap">
+                          <button type="button" data-edit-perf="${p.codigoPerfil}" class="px-2.5 py-1 rounded-lg bg-blue-100 hover:bg-blue-200 text-blue-900 font-bold text-[11px]">
+                            Editar
+                          </button>
+                          <button type="button" data-toggle-perf="${p.codigoPerfil}" class="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-[11px]">
+                            ${p.estado === 'ACTIVO' ? 'Desactivar' : 'Activar'}
+                          </button>
+                          <button type="button" data-del-perf="${p.codigoPerfil}" class="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold text-[11px]">
+                            Eliminar
+                          </button>
+                        </td>
+
+
+
+
+
+
+
                         <td class="px-3 py-2.5 text-right space-x-1.5 whitespace-nowrap">
                           <button type="button" data-toggle-perf="${p.codigoPerfil}" class="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-[11px]">
                             ${p.estado === 'ACTIVO' ? 'Desactivar' : 'Activar'}
@@ -3437,7 +3639,7 @@ async function pullStateFromCloud(forceApply = false) {
         };
 
         const btnPlantilla = document.getElementById('btnDescargarPlantillaPerfiles');
-        if (btnPlantilla && typeof XLSX !== 'undefined') {
+        if (btnPlantilla) {
           btnPlantilla.addEventListener('click', () => {
             const sample = [
               {
@@ -3461,12 +3663,32 @@ async function pullStateFromCloud(forceApply = false) {
                 Clave: 'Puerta2026!'
               }
             ];
-            const ws = XLSX.utils.json_to_sheet(sample);
-            const wb = XLSX.utils.book_new();
-            XLSX.utils.book_append_sheet(wb, ws, 'Perfiles_Adicionales');
-            XLSX.writeFile(wb, `plantilla_perfiles_${sedeCode}.xlsx`);
+
+            if (typeof XLSX !== 'undefined') {
+              const ws = XLSX.utils.json_to_sheet(sample);
+              const wb = XLSX.utils.book_new();
+              XLSX.utils.book_append_sheet(wb, ws, 'Perfiles_Adicionales');
+              XLSX.writeFile(wb, `plantilla_perfiles_${sedeCode}.xlsx`);
+              showToast(`Plantilla Excel descargada para ${sedeCode}.`);
+              return;
+            }
+
+            const headers = Object.keys(sample[0]);
+            const csvLines = [
+              headers.join(','),
+              ...sample.map(row => headers.map(h => `"${String(row[h] || '').replace(/"/g, '""')}"`).join(','))
+            ];
+            const blob = new Blob(['\uFEFF' + csvLines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `plantilla_perfiles_${sedeCode}.csv`;
+            a.click();
+            URL.revokeObjectURL(url);
+            showToast(`Plantilla CSV descargada para ${sedeCode}.`);
           });
         }
+
 
         const inpBulkFile = document.getElementById('inpBulkPerfilesFile');
         if (inpBulkFile) {
@@ -3515,8 +3737,6 @@ async function pullStateFromCloud(forceApply = false) {
             registrarLotePerfilesAdicionales(parsedRows);
           });
         }
-      }
-    }
   </script>
 </body>
 </html>
