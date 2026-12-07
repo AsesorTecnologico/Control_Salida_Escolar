@@ -2097,15 +2097,13 @@ let editingPerfilCode = null;
       const alumnosSede = getAlumnosVisiblesParaUsuario(currentUser);
 
       const gradosDisponibles = Array.from(new Set([
-      const aulasSede = getAulasPermanentesDeSede(sedeCode);
-
-      const alumnosSede = currentUser.gradoAsignado
-        ? appState.tbl_alumnos.filter(a => a.codigoSede === sedeCode && a.grado === currentUser.gradoAsignado)
-        : appState.tbl_alumnos.filter(a => a.codigoSede === sedeCode);
-
-      const gradosDisponibles = Array.from(new Set([
         ...(sedeCfg.grados || []),
         ...alumnosSede.map(a => a.grado).filter(Boolean)
+      ]));
+
+      const aulasDisponibles = Array.from(new Set([
+        ...aulasSede.map(au => au.nombreAula).filter(Boolean),
+        ...alumnosSede.map(a => a.aula).filter(Boolean)
       ]));
 
       const aulasDisponibles = Array.from(new Set([
