@@ -2076,16 +2076,49 @@ let editingPerfilCode = null;
       return !['todos', 'todos los grados', 'all', 'ninguno', 'sin grado'].includes(g);
     }
 
+    function normalizarTextoFiltro(val) {
+      return String(val || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    }
+
+    function tieneGradoEspecificoAsignado(gradoAsignado) {
+      const g = normalizarTextoFiltro(gradoAsignado);
+      if (!g) return false;
+      return !['todos', 'todos los grados', 'all', 'ninguno', 'sin grado', 'general'].includes(g);
+    }
+
     function getAlumnosVisiblesParaUsuario(userObj) {
       if (!userObj) return [];
-      let lista = (appState.tbl_alumnos || []).filter(a => a.codigoSede === userObj.codigoSede);
+      if (userObj.perfil === 'ADMINISTRADOR' && (!userObj.codigoSede || userObj.codigoSede === 'TODAS')) {
+        return Array.isArray(appState.tbl_alumnos) ? appState.tbl_alumnos : [];
+      }
+
+      let lista = (appState.tbl_alumnos || []).filter(
+        a => String(a.codigoSede || '').trim() === String(userObj.codigoSede || '').trim()
+      );
+
       if (tieneGradoEspecificoAsignado(userObj.gradoAsignado)) {
-        lista = lista.filter(a => String(a.grado || '').trim() === String(userObj.gradoAsignado).trim());
+        const gradoObjetivo = normalizarTextoFiltro(userObj.gradoAsignado);
+        lista = lista.filter(a => normalizarTextoFiltro(a.grado) === gradoObjetivo);
       }
-      if (userObj.perfil === 'TUTOR_AULA' && Array.isArray(userObj.aulasAsignadas) && userObj.aulasAsignadas.length > 0) {
-        const setAulas = new Set(userObj.aulasAsignadas.map(x => String(x).trim().toLowerCase()));
-        lista = lista.filter(a => setAulas.has(String(a.aula || '').trim().toLowerCase()));
+
+      const aulasAsignadas = Array.isArray(userObj.aulasAsignadas)
+        ? userObj.aulasAsignadas.map(x => normalizarTextoFiltro(x)).filter(Boolean)
+        : [];
+
+      if (userObj.perfil === 'TUTOR_AULA') {
+        if (aulasAsignadas.length > 0) {
+          const setAulas = new Set(aulasAsignadas);
+          lista = lista.filter(a => setAulas.has(normalizarTextoFiltro(a.aula)));
+        } else if (!tieneGradoEspecificoAsignado(userObj.gradoAsignado)) {
+          return [];
+        }
       }
+
+      if (userObj.perfil === 'TUTOR_PUERTA' && aulasAsignadas.length > 0) {
+        const setAulasPuerta = new Set(aulasAsignadas);
+        lista = lista.filter(a => setAulasPuerta.has(normalizarTextoFiltro(a.aula)));
+      }
+
       return lista;
     }
 
