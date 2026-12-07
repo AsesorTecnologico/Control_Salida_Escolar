@@ -290,6 +290,36 @@
       } catch (_) {}
     }
 
+    let alertaVozSilenciada = false;
+let ultimoAvisoVozMs = 0;
+
+function dispararAvisoAlertaAlternativo(cantidadAlertas) {
+  if (cantidadAlertas > 0) {
+    document.title = `(${cantidadAlertas}) Alerta Aula — AulaSalida Smart`;
+  } else {
+    document.title = 'AulaSalida Smart — Flujo de Salida Escolar';
+    return;
+  }
+
+  if (alertaVozSilenciada) return;
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+
+  const ahora = Date.now();
+  if (ahora - ultimoAvisoVozMs < 8000) return;
+  ultimoAvisoVozMs = ahora;
+
+  try {
+    window.speechSynthesis.cancel();
+    const texto = cantidadAlertas === 1
+      ? 'Atención en aula: hay un alumno notificado desde puerta.'
+      : `Atención en aula: hay ${cantidadAlertas} alumnos notificados desde puerta.`;
+    const utterance = new SpeechSynthesisUtterance(texto);
+    utterance.lang = 'es-PE';
+    utterance.rate = 1.05;
+    window.speechSynthesis.speak(utterance);
+  } catch (_) {}
+}
+
     function syncContinuousAlarmLoop() {
       const shouldRing = !!(
         currentUser &&
@@ -1232,7 +1262,7 @@ async function pullStateFromCloud(forceApply = false) {
               body: bodyData
             }).catch(() => {});
           });
-      }, 100);
+      }, 25);
     }
 
     function startCloudSyncLoop() {
@@ -1241,7 +1271,7 @@ async function pullStateFromCloud(forceApply = false) {
       remoteSyncTimer = setInterval(() => {
         if (document.visibilityState === 'hidden') return;
         pullStateFromCloud(false);
-      }, 4000);
+      }, 1500);
     }
 
     function enterApp(acc) {
@@ -1842,6 +1872,11 @@ async function pullStateFromCloud(forceApply = false) {
       return `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">PENDIENTE</span>`;
     }
 
+function esProcesoTerminado(alumno) {
+  return !!(alumno && alumno.etapaFlujo === FLOW_STEP.FINALIZADO);
+}
+
+
     function tutorPuertaNotificarAlumnos(codigosAlumnos) {
       const ids = Array.isArray(codigosAlumnos) ? codigosAlumnos : [codigosAlumnos];
       const hora = getNowHHMM();
@@ -1970,6 +2005,7 @@ async function pullStateFromCloud(forceApply = false) {
       return !['todos', 'todos los grados', 'all', 'ninguno', 'sin grado', 'general'].includes(g);
     }
 
+    // AQUÍ REEMPLAZAS / DEJAS UNA SOLA COPIA (Bloque B), justo antes de getAlumnosVisiblesParaUsuario:
     function normalizarTextoComparacion(val) {
       return String(val || '')
         .trim()
@@ -2466,7 +2502,7 @@ async function pullStateFromCloud(forceApply = false) {
             syncContinuousAlarmLoop();
           }
         });
-      }, 15000);
+      }, 1500);
       syncContinuousAlarmLoop();
     }
 
