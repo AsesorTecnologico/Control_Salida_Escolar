@@ -211,6 +211,8 @@
       return profiles;
     }
 
+    startCloudSyncLoop();
+
     (function populateLoginSedeSelect() {
       const sel = document.getElementById('loginSede');
       sel.innerHTML =
@@ -589,6 +591,8 @@
       return list;
     }
 
+    
+
     function hasMeaningfulDiff(a, b) {
       if (!a || !b) return true;
       const ca = Object.assign({}, a);
@@ -657,6 +661,8 @@
       )) || hasTypedFormValues();
     }
 
+    
+
     let pushDebounceTimer = null;
     let pendingCloudAction = { name: 'SYNC_STATE', extra: {} };
 
@@ -697,7 +703,8 @@
       }
     });
 
-    function mergeAlumnosPreservingProgress(currentList = [], incomingList = [], fechaActual = '') {
+   
+   function mergeAlumnosPreservingProgress(currentList = [], incomingList = [], fechaActual = '') {
       if (!Array.isArray(incomingList) || incomingList.length === 0) {
         return Array.isArray(currentList) ? currentList : [];
       }
@@ -721,6 +728,7 @@
         const cur = currentByCode.get(key);
         if (!cur) return inc;
 
+        // Si ambos son del mismo día operativo, evita perder avance de etapa/alarma/horas
         const mismoDia = (cur.fechaDia || fechaActual) === (inc.fechaDia || fechaActual);
         if (!mismoDia) return inc;
 
@@ -804,6 +812,7 @@
       const currentTs = Number((appState && appState._updatedAt) || 0);
       const rawTs = Number((incomingRaw && incomingRaw._updatedAt) || 0);
 
+      // Ignora snapshots remotos claramente más antiguos salvo que se fuerce
       if (!forceApply && currentTs > 0 && rawTs > 0 && rawTs < currentTs) {
         return false;
       }
@@ -1107,7 +1116,8 @@
       });
     }
 
-    async function pullStateFromCloud(forceApply = false) {
+
+async function pullStateFromCloud(forceApply = false) {
       if (activeSyncInFlight) return false;
       activeSyncInFlight = true;
       const endpoints = getSyncEndpoints();
@@ -1277,6 +1287,7 @@
       startCloudSyncLoop();
       pullStateFromCloud(false);
     }
+
 
     function puedeGestionarPerfilesYProg(userObj) {
       if (!userObj) return false;
@@ -1943,6 +1954,40 @@
       return partes.some(p => p.includes(q)) || String(nombreCompleto || '').toLowerCase().includes(q);
     }
 
+    function tieneGradoEspecificoAsignado(gradoAsignado) {
+      const g = String(gradoAsignado || '').trim().toLowerCase();
+      if (!g) return false;
+      return !['todos', 'todos los grados', 'all', 'ninguno', 'sin grado'].includes(g);
+    }
+
+    function normalizarTextoFiltro(val) {
+      return String(val || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    }
+
+    function tieneGradoEspecificoAsignado(gradoAsignado) {
+      const g = normalizarTextoFiltro(gradoAsignado);
+      if (!g) return false;
+      return !['todos', 'todos los grados', 'all', 'ninguno', 'sin grado', 'general'].includes(g);
+    }
+
+    function normalizarTextoComparacion(val) {
+      return String(val || '')
+        .trim()
+        .toLowerCase()
+        .replace(/[°º]/g, '°')
+        .replace(/\s+/g, ' ');
+    }
+
+    function normalizarGradoClave(val) {
+      return normalizarTextoComparacion(val)
+        .replace(/\b(1er|1ro|primer)\b/g, '1°')
+        .replace(/\b(2do|segundo)\b/g, '2°')
+        .replace(/\b(3er|3ro|tercer)\b/g, '3°')
+        .replace(/\b(4to|cuarto)\b/g, '4°')
+        .replace(/\b(5to|quinto)\b/g, '5°')
+        .replace(/\b(6to|sexto)\b/g, '6°');
+    }
+
     function normalizarTextoComparacion(val) {
       return String(val || '')
         .trim()
@@ -1993,8 +2038,11 @@
       if (userObj.perfil === 'TUTOR_AULA') {
         if (aulasUsuario.length > 0) {
           const setAulas = new Set(aulasUsuario);
-          lista = lista.filter(a => setAulas.has(normalizarTextoComparacion(a.aula)));
+          // Si también tiene grado asignado, filtramos por aula y grado (y si no hay match por nombre exacto de aula, no mostramos de otro grado)
+          const porAula = lista.filter(a => setAulas.has(normalizarTextoComparacion(a.aula)));
+          lista = porAula;
         } else if (!tieneGrado) {
+          // Si es TUTOR_AULA sin grado ni aula asignada, no muestra alumnos de otras aulas
           return [];
         }
       }
@@ -2282,6 +2330,7 @@
       const alumnosSede = getAlumnosVisiblesParaUsuario(currentUser);
       const sedeCode = currentUser.codigoSede;
       const sedeCfg = getSedeConfig(sedeCode);
+      //const alumnosSede = appState.tbl_alumnos.filter(a => a.codigoSede === sedeCode);
       const alumnosConAlarma = alumnosSede.filter(
         a => (a.alarmaActiva || a.etapaFlujo === FLOW_STEP.NOTIFICADO_AULA) && a.asistencia === ASISTENCIA.PRESENTE
       );
@@ -3303,14 +3352,10 @@ function getDefaultPermisosPorPerfil(perfil = 'TUTOR_AULA', codigoSede = '') {
           const perfil = document.getElementById('inpPerfRol')?.value || 'TUTOR_AULA';
           const permisosAcceso = getPermisosDesdeFormulario();
 
-          // AQUÍ VA EL CÓDIGO:
-const gradoRaw = (document.getElementById('inpPerfGrado')?.value || '').trim();
-       const gradoAsignado = perfil === 'ADMINISTRADOR'
-         ? ''
-         : (tieneGradoEspecificoAsignado(gradoRaw) ? gradoRaw : '');
-            : (perfil === 'TUTOR_PUERTA' && (!gradoRawPuerta || gradoRawPuerta.toLowerCase().includes('todos'))
-              ? ''
-                : gradoRawPuerta);
+          const gradoRaw = (document.getElementById('inpPerfGrado')?.value || '').trim();
+          const gradoAsignado = perfil === 'ADMINISTRADOR'
+            ? ''
+            : (tieneGradoEspecificoAsignado(gradoRaw) ? gradoRaw : '');
 
           const selAulas = perfil === 'TUTOR_AULA'
             ? Array.from(document.querySelectorAll('input[data-chk-aula="1"]:checked')).map(c => c.value)
