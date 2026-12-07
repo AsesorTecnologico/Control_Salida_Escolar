@@ -211,8 +211,6 @@
       return profiles;
     }
 
-    startCloudSyncLoop();
-
     (function populateLoginSedeSelect() {
       const sel = document.getElementById('loginSede');
       sel.innerHTML =
@@ -591,8 +589,6 @@
       return list;
     }
 
-    
-
     function hasMeaningfulDiff(a, b) {
       if (!a || !b) return true;
       const ca = Object.assign({}, a);
@@ -661,8 +657,6 @@
       )) || hasTypedFormValues();
     }
 
-    
-
     let pushDebounceTimer = null;
     let pendingCloudAction = { name: 'SYNC_STATE', extra: {} };
 
@@ -703,8 +697,7 @@
       }
     });
 
-   
-   function mergeAlumnosPreservingProgress(currentList = [], incomingList = [], fechaActual = '') {
+    function mergeAlumnosPreservingProgress(currentList = [], incomingList = [], fechaActual = '') {
       if (!Array.isArray(incomingList) || incomingList.length === 0) {
         return Array.isArray(currentList) ? currentList : [];
       }
@@ -728,7 +721,6 @@
         const cur = currentByCode.get(key);
         if (!cur) return inc;
 
-        // Si ambos son del mismo día operativo, evita perder avance de etapa/alarma/horas
         const mismoDia = (cur.fechaDia || fechaActual) === (inc.fechaDia || fechaActual);
         if (!mismoDia) return inc;
 
@@ -812,7 +804,6 @@
       const currentTs = Number((appState && appState._updatedAt) || 0);
       const rawTs = Number((incomingRaw && incomingRaw._updatedAt) || 0);
 
-      // Ignora snapshots remotos claramente más antiguos salvo que se fuerce
       if (!forceApply && currentTs > 0 && rawTs > 0 && rawTs < currentTs) {
         return false;
       }
@@ -1116,8 +1107,7 @@
       });
     }
 
-
-async function pullStateFromCloud(forceApply = false) {
+    async function pullStateFromCloud(forceApply = false) {
       if (activeSyncInFlight) return false;
       activeSyncInFlight = true;
       const endpoints = getSyncEndpoints();
@@ -1287,7 +1277,6 @@ async function pullStateFromCloud(forceApply = false) {
       startCloudSyncLoop();
       pullStateFromCloud(false);
     }
-
 
     function puedeGestionarPerfilesYProg(userObj) {
       if (!userObj) return false;
@@ -1678,154 +1667,6 @@ async function pullStateFromCloud(forceApply = false) {
         </div>
       `;
 
-
-let editingPerfilCode = null;
-      const formCrearPerf = document.getElementById('crearPerfilSedeAulaForm');
-      const btnSubmitPerf = formCrearPerf ? formCrearPerf.querySelector('button[type="submit"]') : null;
-
-      container.querySelectorAll('[data-edit-perf]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const perf = appState.accessProfiles.find(p => p.codigoPerfil === btn.dataset.editPerf);
-          if (!perf) return;
-
-          editingPerfilCode = perf.codigoPerfil;
-          document.getElementById('inpPerfNombre').value = perf.nombre || '';
-          document.getElementById('inpPerfUsuario').value = perf.usuario || '';
-          document.getElementById('inpPerfClave').value = perf.clave || 'Acceso2026!';
-          if (selRolPerf) {
-            selRolPerf.value = perf.perfil || 'TUTOR_AULA';
-            syncDestinoInputByRole(false);
-          }
-          if (selGradoPerf && perf.gradoAsignado) {
-            selGradoPerf.value = perf.gradoAsignado;
-          }
-          if (inpPuertaPerf) {
-            inpPuertaPerf.value = perf.puertaAsignada || '';
-          }
-          if (wrapCheckAulas) {
-            const aulasSet = new Set((perf.aulasAsignadas || []).map(x => String(x).trim().toLowerCase()));
-            wrapCheckAulas.querySelectorAll('input[data-chk-aula="1"]').forEach(chk => {
-              chk.checked = aulasSet.has(String(chk.value || '').trim().toLowerCase());
-            });
-          }
-          setPermisosEnFormulario(perf.permisosAcceso || getDefaultPermisosPorPerfil(perf.perfil, perf.codigoSede));
-          if (btnSubmitPerf) btnSubmitPerf.textContent = 'Actualizar Perfil';
-          formCrearPerf?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          showToast(`Editando perfil "${perf.usuario}".`);
-        });
-      });
-
-      if (formCrearPerf) {
-        formCrearPerf.addEventListener('submit', e => {
-          e.preventDefault();
-          e.stopPropagation();
-
-          const nombre = (document.getElementById('inpPerfNombre')?.value || '').trim();
-          const usuario = (document.getElementById('inpPerfUsuario')?.value || '').trim().toLowerCase();
-          const clave = (document.getElementById('inpPerfClave')?.value || '').trim();
-          const perfil = document.getElementById('inpPerfRol')?.value || 'TUTOR_AULA';
-          const permisosAcceso = getPermisosDesdeFormulario();
-
-
-          // Más abajo encontrarás el submit del formulario:
-      if (formCrearPerf) {
-        formCrearPerf.addEventListener('submit', e => {
-          e.preventDefault();
-          e.stopPropagation();
-
-          const nombre = (document.getElementById('inpPerfNombre')?.value || '').trim();
-          const usuario = (document.getElementById('inpPerfUsuario')?.value || '').trim().toLowerCase();
-          const clave = (document.getElementById('inpPerfClave')?.value || '').trim();
-          const perfil = document.getElementById('inpPerfRol')?.value || 'TUTOR_AULA';
-          const permisosAcceso = getPermisosDesdeFormulario();
-
-          // AQUÍ ES DONDE VA:
-          const gradoRaw = (document.getElementById('inpPerfGrado')?.value || '').trim();
-          const gradoAsignado = perfil === 'ADMINISTRADOR'
-            ? ''
-            : (tieneGradoEspecificoAsignado(gradoRaw) ? gradoRaw : '');
-
-
-
-          const gradoAsignado = perfil === 'ADMINISTRADOR'
-            ? ''
-            : (document.getElementById('inpPerfGrado')?.value || '');
-
-          const selAulas = perfil === 'TUTOR_AULA'
-            ? Array.from(document.querySelectorAll('input[data-chk-aula="1"]:checked')).map(c => c.value)
-            : [];
-
-          const puertaAsignada = perfil === 'TUTOR_PUERTA'
-            ? (document.getElementById('inpPerfPuerta')?.value || '').trim()
-            : '';
-
-          if (!nombre || !usuario || !clave) {
-            showToast('Complete Nombre Completo, Usuario y Contraseña.');
-            return;
-          }
-          if (perfil === 'TUTOR_PUERTA' && !puertaAsignada) {
-            showToast('Ingrese la puerta asignada para el perfil de puerta.');
-            return;
-          }
-
-          ensureStateExtensions(appState);
-
-          const idxByEdit = editingPerfilCode
-            ? appState.accessProfiles.findIndex(p => p.codigoPerfil === editingPerfilCode)
-            : -1;
-          const idxByUser = appState.accessProfiles.findIndex(
-            p => String(p.usuario || '').trim().toLowerCase() === usuario
-          );
-          const targetIdx = idxByEdit >= 0 ? idxByEdit : idxByUser;
-
-          const esGlobalAdmin = perfil === 'ADMINISTRADOR' && permisosAcceso.verTodasLasSedes;
-          const codigoFinal = targetIdx >= 0
-            ? appState.accessProfiles[targetIdx].codigoPerfil
-            : `PERF-${sedeCode}-${Date.now().toString().slice(-5)}`;
-
-          const perfilGuardado = {
-            codigoPerfil: codigoFinal,
-            usuario,
-            clave,
-            perfil,
-            nombre,
-            codigoSede: esGlobalAdmin ? 'TODAS' : sedeCode,
-            nombreSede: esGlobalAdmin ? 'Todas las Sedes' : sedeCfg.nombreSede,
-            gradoAsignado,
-            aulasAsignadas: Array.from(new Set(selAulas)),
-            puertaAsignada,
-            permisosAcceso,
-            estado: targetIdx >= 0 ? (appState.accessProfiles[targetIdx].estado || 'ACTIVO') : 'ACTIVO'
-          };
-
-          if (targetIdx >= 0) {
-            appState.accessProfiles[targetIdx] = Object.assign({}, appState.accessProfiles[targetIdx], perfilGuardado);
-          } else {
-            appState.accessProfiles.push(perfilGuardado);
-          }
-
-          editingPerfilCode = null;
-          if (btnSubmitPerf) btnSubmitPerf.textContent = 'Crear y Guardar Perfil';
-
-          if (window.location.search) {
-            window.history.replaceState({}, document.title, window.location.pathname);
-          }
-          if (typeof lastPushedSerialized !== 'undefined') {
-            lastPushedSerialized = JSON.stringify(appState);
-          }
-
-          saveState(appState, 'UPSERT_PERFIL_SEDE_AULA', { perfil: perfilGuardado });
-          renderCurrentTab();
-          showToast(targetIdx >= 0
-            ? `Perfil "${usuario}" actualizado y guardado en la hoja.`
-            : `Perfil "${usuario}" creado y guardado en la hoja.`);
-        });
-      }
-
-
-
-
-
       bindAdminSedeSelector(container);
 
       document.getElementById('aulaSedeForm').addEventListener('submit', e => {
@@ -2102,40 +1943,6 @@ let editingPerfilCode = null;
       return partes.some(p => p.includes(q)) || String(nombreCompleto || '').toLowerCase().includes(q);
     }
 
-    function tieneGradoEspecificoAsignado(gradoAsignado) {
-      const g = String(gradoAsignado || '').trim().toLowerCase();
-      if (!g) return false;
-      return !['todos', 'todos los grados', 'all', 'ninguno', 'sin grado'].includes(g);
-    }
-
-    function normalizarTextoFiltro(val) {
-      return String(val || '').trim().toLowerCase().replace(/\s+/g, ' ');
-    }
-
-    function tieneGradoEspecificoAsignado(gradoAsignado) {
-      const g = normalizarTextoFiltro(gradoAsignado);
-      if (!g) return false;
-      return !['todos', 'todos los grados', 'all', 'ninguno', 'sin grado', 'general'].includes(g);
-    }
-
-    function normalizarTextoComparacion(val) {
-      return String(val || '')
-        .trim()
-        .toLowerCase()
-        .replace(/[°º]/g, '°')
-        .replace(/\s+/g, ' ');
-    }
-
-    function normalizarGradoClave(val) {
-      return normalizarTextoComparacion(val)
-        .replace(/\b(1er|1ro|primer)\b/g, '1°')
-        .replace(/\b(2do|segundo)\b/g, '2°')
-        .replace(/\b(3er|3ro|tercer)\b/g, '3°')
-        .replace(/\b(4to|cuarto)\b/g, '4°')
-        .replace(/\b(5to|quinto)\b/g, '5°')
-        .replace(/\b(6to|sexto)\b/g, '6°');
-    }
-
     function normalizarTextoComparacion(val) {
       return String(val || '')
         .trim()
@@ -2186,11 +1993,8 @@ let editingPerfilCode = null;
       if (userObj.perfil === 'TUTOR_AULA') {
         if (aulasUsuario.length > 0) {
           const setAulas = new Set(aulasUsuario);
-          // Si también tiene grado asignado, filtramos por aula y grado (y si no hay match por nombre exacto de aula, no mostramos de otro grado)
-          const porAula = lista.filter(a => setAulas.has(normalizarTextoComparacion(a.aula)));
-          lista = porAula;
+          lista = lista.filter(a => setAulas.has(normalizarTextoComparacion(a.aula)));
         } else if (!tieneGrado) {
-          // Si es TUTOR_AULA sin grado ni aula asignada, no muestra alumnos de otras aulas
           return [];
         }
       }
@@ -2478,7 +2282,6 @@ let editingPerfilCode = null;
       const alumnosSede = getAlumnosVisiblesParaUsuario(currentUser);
       const sedeCode = currentUser.codigoSede;
       const sedeCfg = getSedeConfig(sedeCode);
-      //const alumnosSede = appState.tbl_alumnos.filter(a => a.codigoSede === sedeCode);
       const alumnosConAlarma = alumnosSede.filter(
         a => (a.alarmaActiva || a.etapaFlujo === FLOW_STEP.NOTIFICADO_AULA) && a.asistencia === ASISTENCIA.PRESENTE
       );
