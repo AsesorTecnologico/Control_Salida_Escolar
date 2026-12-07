@@ -2854,6 +2854,48 @@ let editingPerfilCode = null;
 
     let selectedSedePerfilesAdmin = SEDES_Y_GRADOS[0].codigoSede;
 
+function getDefaultPermisosPorPerfil(perfil = 'TUTOR_AULA', codigoSede = '') {
+      if (perfil === 'ADMINISTRADOR') {
+        return {
+          verTodasLasSedes: codigoSede === 'TODAS',
+          puedeNotificarAula: true,
+          puedeMarcarFalta: true,
+          puedeIndicarPuerta: true,
+          puedeTerminarProceso: true,
+          puedeGestionarAulasYAlumnos: true,
+          puedeConfigurarHorarios: true,
+          puedeAdministrarPerfiles: true
+        };
+      }
+      if (perfil === 'TUTOR_PUERTA') {
+        return {
+          verTodasLasSedes: false,
+          puedeNotificarAula: true,
+          puedeMarcarFalta: false,
+          puedeIndicarPuerta: false,
+          puedeTerminarProceso: true,
+          puedeGestionarAulasYAlumnos: false,
+          puedeConfigurarHorarios: false,
+          puedeAdministrarPerfiles: false
+        };
+      }
+      return {
+        verTodasLasSedes: false,
+        puedeNotificarAula: false,
+        puedeMarcarFalta: true,
+        puedeIndicarPuerta: true,
+        puedeTerminarProceso: false,
+        puedeGestionarAulasYAlumnos: false,
+        puedeConfigurarHorarios: false,
+        puedeAdministrarPerfiles: false
+      };
+    }
+
+
+
+
+
+
     function renderPerfilesYProgramacionesAdmin(container) {
       ensureStateExtensions(appState);
 
@@ -2874,64 +2916,6 @@ let editingPerfilCode = null;
       const tutoresSede = appState.accessProfiles.filter(
         p => p.codigoSede === sedeCode && (p.perfil === 'TUTOR_AULA' || p.perfil === 'TUTOR_PUERTA')
       );
-
-      const formProgTutor = document.getElementById('progTutorForm');
-      if (formProgTutor) {
-        formProgTutor.addEventListener('submit', e => {
-          e.preventDefault();
-          e.stopPropagation();
-
-          ensureStateExtensions(appState);
-          if (!Array.isArray(appState.tbl_programaciones_tutor)) {
-            appState.tbl_programaciones_tutor = [];
-          }
-
-          const usuarioTutor = (document.getElementById('selProgTutor')?.value || '').trim();
-          const aula = (document.getElementById('selProgAula')?.value || '').trim();
-          const diasTurno = (document.getElementById('inpProgDias')?.value || '').trim();
-          const horaIngreso = (document.getElementById('inpProgIngreso')?.value || '').trim();
-          const horaSalida = (document.getElementById('inpProgSalida')?.value || '').trim();
-
-          if (!usuarioTutor) {
-            showToast('Seleccione o cree un tutor en esta sede antes de agregar la programación.');
-            return;
-          }
-          if (!aula || !diasTurno || !horaIngreso || !horaSalida) {
-            showToast('Complete Aula, Días/Turno, Hora Ingreso y Hora Salida.');
-            return;
-          }
-
-          const tutorObj = appState.accessProfiles.find(
-            p => String(p.usuario || '').trim().toLowerCase() === usuarioTutor.toLowerCase()
-          );
-
-          const prog = {
-            idProgramacion: `PRG-${sedeCode}-${Date.now().toString().slice(-5)}`,
-            codigoSede: sedeCode,
-            nombreSede: sedeCfg.nombreSede,
-            usuarioTutor: tutorObj ? tutorObj.usuario : usuarioTutor,
-            nombreTutor: tutorObj ? tutorObj.nombre : usuarioTutor,
-            aula,
-            diasTurno,
-            horaIngreso,
-            horaSalida
-          };
-
-          appState.tbl_programaciones_tutor.unshift(prog);
-          if (typeof lastPushedSerialized !== 'undefined') {
-            lastPushedSerialized = JSON.stringify(appState);
-          }
-          saveState(appState, 'ADD_PROGRAMACION_TUTOR', { programacion: prog });
-          renderCurrentTab();
-          showToast(`Programación guardada para ${prog.nombreTutor} (${aula}).`);
-        });
-      }
-
-
-
-
-
-
       const programacionesSede = appState.tbl_programaciones_tutor.filter(pr => pr.codigoSede === sedeCode);
       const gradosSede = (sedeCfg.grados && sedeCfg.grados.length)
         ? sedeCfg.grados
@@ -3115,25 +3099,10 @@ let editingPerfilCode = null;
                         <td class="px-3 py-2.5">
                           <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${p.estado === 'ACTIVO' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-700'}">${p.estado}</span>
                         </td>
-                      <td class="px-3 py-2.5 text-right space-x-1.5 whitespace-nowrap">
+                        <td class="px-3 py-2.5 text-right space-x-1.5 whitespace-nowrap">
                           <button type="button" data-edit-perf="${p.codigoPerfil}" class="px-2.5 py-1 rounded-lg bg-blue-100 hover:bg-blue-200 text-blue-900 font-bold text-[11px]">
                             Editar
                           </button>
-                          <button type="button" data-toggle-perf="${p.codigoPerfil}" class="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-[11px]">
-                            ${p.estado === 'ACTIVO' ? 'Desactivar' : 'Activar'}
-                          </button>
-                          <button type="button" data-del-perf="${p.codigoPerfil}" class="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold text-[11px]">
-                            Eliminar
-                          </button>
-                        </td>
-
-
-
-
-
-
-
-                        <td class="px-3 py-2.5 text-right space-x-1.5 whitespace-nowrap">
                           <button type="button" data-toggle-perf="${p.codigoPerfil}" class="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-[11px]">
                             ${p.estado === 'ACTIVO' ? 'Desactivar' : 'Activar'}
                           </button>
@@ -3323,7 +3292,7 @@ let editingPerfilCode = null;
       const marcarAulasDelGradoSeleccionado = () => {
         if (!selGradoPerf || !wrapCheckAulas) return;
         const gradoSel = String(selGradoPerf.value || '').trim().toLowerCase();
-        wrapCheckAulas.querySelectorAll('input[name="chkPerfAula"]').forEach(chk => {
+        wrapCheckAulas.querySelectorAll('input[data-chk-aula="1"]').forEach(chk => {
           const gAula = String(chk.dataset.gradoAula || '').trim().toLowerCase();
           chk.checked = !!(gradoSel && gAula && gAula === gradoSel);
         });
@@ -3370,7 +3339,42 @@ let editingPerfilCode = null;
       }
       syncDestinoInputByRole(true);
 
+      let editingPerfilCode = null;
       const formCrearPerf = document.getElementById('crearPerfilSedeAulaForm');
+      const btnSubmitPerf = formCrearPerf ? formCrearPerf.querySelector('button[type="submit"]') : null;
+
+      container.querySelectorAll('[data-edit-perf]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const perf = appState.accessProfiles.find(p => p.codigoPerfil === btn.dataset.editPerf);
+          if (!perf) return;
+
+          editingPerfilCode = perf.codigoPerfil;
+          document.getElementById('inpPerfNombre').value = perf.nombre || '';
+          document.getElementById('inpPerfUsuario').value = perf.usuario || '';
+          document.getElementById('inpPerfClave').value = perf.clave || 'Acceso2026!';
+          if (selRolPerf) {
+            selRolPerf.value = perf.perfil || 'TUTOR_AULA';
+            syncDestinoInputByRole(false);
+          }
+          if (selGradoPerf && perf.gradoAsignado) {
+            selGradoPerf.value = perf.gradoAsignado;
+          }
+          if (inpPuertaPerf) {
+            inpPuertaPerf.value = perf.puertaAsignada || '';
+          }
+          if (wrapCheckAulas) {
+            const aulasSet = new Set((perf.aulasAsignadas || []).map(x => String(x).trim().toLowerCase()));
+            wrapCheckAulas.querySelectorAll('input[data-chk-aula="1"]').forEach(chk => {
+              chk.checked = aulasSet.has(String(chk.value || '').trim().toLowerCase());
+            });
+          }
+          setPermisosEnFormulario(perf.permisosAcceso || getDefaultPermisosPorPerfil(perf.perfil, perf.codigoSede));
+          if (btnSubmitPerf) btnSubmitPerf.textContent = 'Actualizar Perfil';
+          formCrearPerf?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          showToast(`Editando perfil "${perf.usuario}".`);
+        });
+      });
+
       if (formCrearPerf) {
         formCrearPerf.addEventListener('submit', e => {
           e.preventDefault();
@@ -3403,15 +3407,22 @@ let editingPerfilCode = null;
           }
 
           ensureStateExtensions(appState);
-          const existingIdx = appState.accessProfiles.findIndex(
-            p => String(p.usuario || '').toLowerCase() === usuario
+
+          const idxByEdit = editingPerfilCode
+            ? appState.accessProfiles.findIndex(p => p.codigoPerfil === editingPerfilCode)
+            : -1;
+          const idxByUser = appState.accessProfiles.findIndex(
+            p => String(p.usuario || '').trim().toLowerCase() === usuario
           );
+          const targetIdx = idxByEdit >= 0 ? idxByEdit : idxByUser;
 
           const esGlobalAdmin = perfil === 'ADMINISTRADOR' && permisosAcceso.verTodasLasSedes;
-          const nuevoPerfil = {
-            codigoPerfil: existingIdx >= 0
-              ? appState.accessProfiles[existingIdx].codigoPerfil
-              : `PERF-${sedeCode}-${Date.now().toString().slice(-4)}`,
+          const codigoFinal = targetIdx >= 0
+            ? appState.accessProfiles[targetIdx].codigoPerfil
+            : `PERF-${sedeCode}-${Date.now().toString().slice(-5)}`;
+
+          const perfilGuardado = {
+            codigoPerfil: codigoFinal,
             usuario,
             clave,
             perfil,
@@ -3422,27 +3433,27 @@ let editingPerfilCode = null;
             aulasAsignadas: Array.from(new Set(selAulas)),
             puertaAsignada,
             permisosAcceso,
-            estado: 'ACTIVO'
+            estado: targetIdx >= 0 ? (appState.accessProfiles[targetIdx].estado || 'ACTIVO') : 'ACTIVO'
           };
 
-          if (existingIdx >= 0) {
-            appState.accessProfiles[existingIdx] = Object.assign({}, appState.accessProfiles[existingIdx], nuevoPerfil);
+          if (targetIdx >= 0) {
+            appState.accessProfiles[targetIdx] = Object.assign({}, appState.accessProfiles[targetIdx], perfilGuardado);
           } else {
-            appState.accessProfiles.push(nuevoPerfil);
+            appState.accessProfiles.push(perfilGuardado);
           }
 
-          if (typeof lastPushedSerialized !== 'undefined') {
-            lastPushedSerialized = JSON.stringify(appState);
-          }
-          saveState(appState, 'UPSERT_PERFIL_SEDE_AULA', { perfil: nuevoPerfil });
+          editingPerfilCode = null;
+          if (btnSubmitPerf) btnSubmitPerf.textContent = 'Crear y Guardar Perfil';
 
-          // Limpiar URL si tenía query params previos
           if (window.location.search) {
             window.history.replaceState({}, document.title, window.location.pathname);
           }
-
+          lastPushedSerialized = JSON.stringify(appState);
+          saveState(appState, 'UPSERT_PERFIL_SEDE_AULA', { perfil: perfilGuardado });
           renderCurrentTab();
-          showToast(`Perfil "${usuario}" (${perfil}) guardado y enviado a la hoja.`);
+          showToast(targetIdx >= 0
+            ? `Perfil "${usuario}" actualizado y guardado en la hoja.`
+            : `Perfil "${usuario}" creado y guardado en la hoja.`);
         });
       }
 
@@ -3489,37 +3500,51 @@ let editingPerfilCode = null;
         });
       });
 
-      document.getElementById('progTutorForm').addEventListener('submit', e => {
-        e.preventDefault();
-        const usuarioTutor = document.getElementById('selProgTutor').value;
-        if (!usuarioTutor) {
-          showToast('Primero cree o seleccione un tutor en esta sede.');
-          return;
-        }
-        const tutorObj = appState.accessProfiles.find(p => p.usuario === usuarioTutor);
-        const aula = document.getElementById('selProgAula').value;
-        const diasTurno = document.getElementById('inpProgDias').value.trim();
-        const horaIngreso = document.getElementById('inpProgIngreso').value;
-        const horaSalida = document.getElementById('inpProgSalida').value;
-        if (!aula || !diasTurno || !horaIngreso || !horaSalida) return;
+      const formProgTutor = document.getElementById('progTutorForm');
+      if (formProgTutor) {
+        formProgTutor.addEventListener('submit', e => {
+          e.preventDefault();
+          e.stopPropagation();
 
-        const prog = {
-          idProgramacion: `PRG-${sedeCode}-${Date.now().toString().slice(-5)}`,
-          codigoSede: sedeCode,
-          nombreSede: sedeCfg.nombreSede,
-          usuarioTutor,
-          nombreTutor: tutorObj ? tutorObj.nombre : usuarioTutor,
-          aula,
-          diasTurno,
-          horaIngreso,
-          horaSalida
-        };
+          ensureStateExtensions(appState);
+          const usuarioTutor = (document.getElementById('selProgTutor')?.value || '').trim();
+          const aula = (document.getElementById('selProgAula')?.value || '').trim();
+          const diasTurno = (document.getElementById('inpProgDias')?.value || '').trim();
+          const horaIngreso = (document.getElementById('inpProgIngreso')?.value || '').trim();
+          const horaSalida = (document.getElementById('inpProgSalida')?.value || '').trim();
 
-        appState.tbl_programaciones_tutor.unshift(prog);
-        saveState(appState, 'ADD_PROGRAMACION_TUTOR', { programacion: prog });
-        renderCurrentTab();
-        showToast(`Programación agregada para ${prog.nombreTutor} en ${aula}.`);
-      });
+          if (!usuarioTutor) {
+            showToast('Primero cree o seleccione un tutor en esta sede.');
+            return;
+          }
+          if (!aula || !diasTurno || !horaIngreso || !horaSalida) {
+            showToast('Complete Aula, Días/Turno, Hora Ingreso y Hora Salida.');
+            return;
+          }
+
+          const tutorObj = appState.accessProfiles.find(
+            p => String(p.usuario || '').trim().toLowerCase() === usuarioTutor.toLowerCase()
+          );
+
+          const prog = {
+            idProgramacion: `PRG-${sedeCode}-${Date.now().toString().slice(-5)}`,
+            codigoSede: sedeCode,
+            nombreSede: sedeCfg.nombreSede,
+            usuarioTutor: tutorObj ? tutorObj.usuario : usuarioTutor,
+            nombreTutor: tutorObj ? tutorObj.nombre : usuarioTutor,
+            aula,
+            diasTurno,
+            horaIngreso,
+            horaSalida
+          };
+
+          appState.tbl_programaciones_tutor.unshift(prog);
+          lastPushedSerialized = JSON.stringify(appState);
+          saveState(appState, 'ADD_PROGRAMACION_TUTOR', { programacion: prog });
+          renderCurrentTab();
+          showToast(`Programación agregada para ${prog.nombreTutor} en ${aula}.`);
+        });
+      }
 
       container.querySelectorAll('[data-del-prog]').forEach(btn => {
         btn.addEventListener('click', () => {
@@ -3527,6 +3552,7 @@ let editingPerfilCode = null;
           if (idx === -1) return;
           const elim = appState.tbl_programaciones_tutor[idx];
           appState.tbl_programaciones_tutor.splice(idx, 1);
+          lastPushedSerialized = JSON.stringify(appState);
           saveState(appState, 'DELETE_PROGRAMACION_TUTOR', { idProgramacion: elim.idProgramacion });
           renderCurrentTab();
           showToast('Programación eliminada.');
@@ -3689,7 +3715,6 @@ let editingPerfilCode = null;
           });
         }
 
-
         const inpBulkFile = document.getElementById('inpBulkPerfilesFile');
         if (inpBulkFile) {
           inpBulkFile.addEventListener('change', e => {
@@ -3737,6 +3762,8 @@ let editingPerfilCode = null;
             registrarLotePerfilesAdicionales(parsedRows);
           });
         }
+      }
+    }
   </script>
 </body>
 </html>
