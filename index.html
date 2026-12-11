@@ -3428,6 +3428,43 @@ function getDefaultPermisosPorPerfil(perfil = 'TUTOR_AULA', codigoSede = '') {
           );
           setPermisosEnFormulario(permsCompletos);
 
+          let editingPerfilCode = null;
+      const formCrearPerf = document.getElementById('crearPerfilSedeAulaForm');
+      const btnSubmitPerf = formCrearPerf ? formCrearPerf.querySelector('button[type="submit"]') : null;
+
+      // AQUÍ VA syncModoFormularioPerfil
+      const syncModoFormularioPerfil = (perf = null) => {
+        if (!btnSubmitPerf) return;
+        let cancelBtn = document.getElementById('btnCancelarEdicionPerfil');
+
+        if (perf) {
+          btnSubmitPerf.textContent = 'Actualizar Perfil';
+          btnSubmitPerf.classList.remove('bg-blue-700', 'hover:bg-blue-800');
+          btnSubmitPerf.classList.add('bg-emerald-700', 'hover:bg-emerald-800');
+
+          if (!cancelBtn && btnSubmitPerf.parentElement) {
+            cancelBtn = document.createElement('button');
+            cancelBtn.id = 'btnCancelarEdicionPerfil';
+            cancelBtn.type = 'button';
+            cancelBtn.textContent = 'Cancelar Edición';
+            cancelBtn.className = 'px-4 py-2.5 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-bold mr-2';
+            cancelBtn.addEventListener('click', () => {
+              editingPerfilCode = null;
+              formCrearPerf?.reset();
+              if (selRolPerf) selRolPerf.value = 'TUTOR_AULA';
+              syncDestinoInputByRole(true);
+              syncModoFormularioPerfil(null);
+            });
+            btnSubmitPerf.parentElement.insertBefore(cancelBtn, btnSubmitPerf);
+          }
+        } else {
+          btnSubmitPerf.textContent = 'Crear y Guardar Perfil';
+          btnSubmitPerf.classList.remove('bg-emerald-700', 'hover:bg-emerald-800');
+          btnSubmitPerf.classList.add('bg-blue-700', 'hover:bg-blue-800');
+          if (cancelBtn) cancelBtn.remove();
+        }
+      };
+
           if (btnSubmitPerf) btnSubmitPerf.textContent = 'Actualizar Perfil';
           formCrearPerf?.scrollIntoView({ behavior: 'smooth', block: 'center' });
           showToast(`Editando perfil "${perf.usuario}".`);
@@ -3555,7 +3592,7 @@ function getDefaultPermisosPorPerfil(perfil = 'TUTOR_AULA', codigoSede = '') {
           showToast(`Perfil ${perf.usuario} marcado como ${perf.estado}.`);
         });
       });
-      
+
       container.querySelectorAll('[data-del-perf]').forEach(btn => {
         btn.addEventListener('click', () => {
           const idx = appState.accessProfiles.findIndex(p => p.codigoPerfil === btn.dataset.delPerf);
