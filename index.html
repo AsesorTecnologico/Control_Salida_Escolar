@@ -3384,6 +3384,38 @@ function getDefaultPermisosPorPerfil(perfil = 'TUTOR_AULA', codigoSede = '') {
       const formCrearPerf = document.getElementById('crearPerfilSedeAulaForm');
       const btnSubmitPerf = formCrearPerf ? formCrearPerf.querySelector('button[type="submit"]') : null;
 
+      const syncModoFormularioPerfil = (perf = null) => {
+        if (!btnSubmitPerf) return;
+        let cancelBtn = document.getElementById('btnCancelarEdicionPerfil');
+
+        if (perf) {
+          btnSubmitPerf.textContent = 'Actualizar Perfil';
+          btnSubmitPerf.classList.remove('bg-blue-700', 'hover:bg-blue-800');
+          btnSubmitPerf.classList.add('bg-emerald-700', 'hover:bg-emerald-800');
+
+          if (!cancelBtn && btnSubmitPerf.parentElement) {
+            cancelBtn = document.createElement('button');
+            cancelBtn.id = 'btnCancelarEdicionPerfil';
+            cancelBtn.type = 'button';
+            cancelBtn.textContent = 'Cancelar Edición';
+            cancelBtn.className = 'px-4 py-2.5 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-bold mr-2';
+            cancelBtn.addEventListener('click', () => {
+              editingPerfilCode = null;
+              formCrearPerf?.reset();
+              if (selRolPerf) selRolPerf.value = 'TUTOR_AULA';
+              syncDestinoInputByRole(true);
+              syncModoFormularioPerfil(null);
+            });
+            btnSubmitPerf.parentElement.insertBefore(cancelBtn, btnSubmitPerf);
+          }
+        } else {
+          btnSubmitPerf.textContent = 'Crear y Guardar Perfil';
+          btnSubmitPerf.classList.remove('bg-emerald-700', 'hover:bg-emerald-800');
+          btnSubmitPerf.classList.add('bg-blue-700', 'hover:bg-blue-800');
+          if (cancelBtn) cancelBtn.remove();
+        }
+      };
+
       const buscarOpcionGradoCoincidente = (selectEl, valorGrado) => {
         if (!selectEl || !valorGrado) return '';
         const objetivo = normalizarGradoClave(valorGrado);
@@ -3427,135 +3459,96 @@ function getDefaultPermisosPorPerfil(perfil = 'TUTOR_AULA', codigoSede = '') {
             perf.permisosAcceso || {}
           );
           setPermisosEnFormulario(permsCompletos);
-
-          let editingPerfilCode = null;
-      const formCrearPerf = document.getElementById('crearPerfilSedeAulaForm');
-      const btnSubmitPerf = formCrearPerf ? formCrearPerf.querySelector('button[type="submit"]') : null;
-
-      // AQUÍ VA syncModoFormularioPerfil
-      const syncModoFormularioPerfil = (perf = null) => {
-        if (!btnSubmitPerf) return;
-        let cancelBtn = document.getElementById('btnCancelarEdicionPerfil');
-
-        if (perf) {
-          btnSubmitPerf.textContent = 'Actualizar Perfil';
-          btnSubmitPerf.classList.remove('bg-blue-700', 'hover:bg-blue-800');
-          btnSubmitPerf.classList.add('bg-emerald-700', 'hover:bg-emerald-800');
-
-          if (!cancelBtn && btnSubmitPerf.parentElement) {
-            cancelBtn = document.createElement('button');
-            cancelBtn.id = 'btnCancelarEdicionPerfil';
-            cancelBtn.type = 'button';
-            cancelBtn.textContent = 'Cancelar Edición';
-            cancelBtn.className = 'px-4 py-2.5 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-bold mr-2';
-            cancelBtn.addEventListener('click', () => {
-              editingPerfilCode = null;
-              formCrearPerf?.reset();
-              if (selRolPerf) selRolPerf.value = 'TUTOR_AULA';
-              syncDestinoInputByRole(true);
-              syncModoFormularioPerfil(null);
-            });
-            btnSubmitPerf.parentElement.insertBefore(cancelBtn, btnSubmitPerf);
-          }
-        } else {
-          btnSubmitPerf.textContent = 'Crear y Guardar Perfil';
-          btnSubmitPerf.classList.remove('bg-emerald-700', 'hover:bg-emerald-800');
-          btnSubmitPerf.classList.add('bg-blue-700', 'hover:bg-blue-800');
-          if (cancelBtn) cancelBtn.remove();
-        }
-      };
-
-          if (btnSubmitPerf) btnSubmitPerf.textContent = 'Actualizar Perfil';
+          syncModoFormularioPerfil(perf);
           formCrearPerf?.scrollIntoView({ behavior: 'smooth', block: 'center' });
           showToast(`Editando perfil "${perf.usuario}".`);
         });
       });
 
       if (formCrearPerf) {
-      formCrearPerf.addEventListener('submit', e => {
-        e.preventDefault();
-        e.stopPropagation();
+        formCrearPerf.addEventListener('submit', e => {
+          e.preventDefault();
+          e.stopPropagation();
 
-        const nombre = (document.getElementById('inpPerfNombre')?.value || '').trim();
-        const usuario = (document.getElementById('inpPerfUsuario')?.value || '').trim().toLowerCase();
-        const clave = (document.getElementById('inpPerfClave')?.value || '').trim();
-        const perfil = document.getElementById('inpPerfRol')?.value || 'TUTOR_AULA';
-        const permisosAcceso = getPermisosDesdeFormulario();
+          const nombre = (document.getElementById('inpPerfNombre')?.value || '').trim();
+          const usuario = (document.getElementById('inpPerfUsuario')?.value || '').trim().toLowerCase();
+          const clave = (document.getElementById('inpPerfClave')?.value || '').trim();
+          const perfil = document.getElementById('inpPerfRol')?.value || 'TUTOR_AULA';
+          const permisosAcceso = getPermisosDesdeFormulario();
 
-        const gradoRaw = (document.getElementById('inpPerfGrado')?.value || '').trim();
-        const gradoAsignado = perfil === 'ADMINISTRADOR'
-          ? ''
-          : (tieneGradoEspecificoAsignado(gradoRaw) ? gradoRaw : '');
+          const gradoRaw = (document.getElementById('inpPerfGrado')?.value || '').trim();
+          const gradoAsignado = perfil === 'ADMINISTRADOR'
+            ? ''
+            : (tieneGradoEspecificoAsignado(gradoRaw) ? gradoRaw : '');
 
-        const selAulas = perfil === 'TUTOR_AULA'
-          ? Array.from(document.querySelectorAll('input[data-chk-aula="1"]:checked')).map(c => c.value.trim()).filter(Boolean)
-          : [];
+          const selAulas = perfil === 'TUTOR_AULA'
+            ? Array.from(document.querySelectorAll('input[data-chk-aula="1"]:checked')).map(c => c.value.trim()).filter(Boolean)
+            : [];
 
-        const puertaAsignada = perfil === 'TUTOR_PUERTA'
-          ? (document.getElementById('inpPerfPuerta')?.value || '').trim()
-          : '';
+          const puertaAsignada = perfil === 'TUTOR_PUERTA'
+            ? (document.getElementById('inpPerfPuerta')?.value || '').trim()
+            : '';
 
-        if (!nombre || !usuario || !clave) {
-          showToast('Complete Nombre Completo, Usuario y Contraseña.');
-          return;
-        }
-        if (perfil === 'TUTOR_PUERTA' && !puertaAsignada) {
-          showToast('Ingrese la puerta asignada para el perfil de puerta.');
-          return;
-        }
+          if (!nombre || !usuario || !clave) {
+            showToast('Complete Nombre Completo, Usuario y Contraseña.');
+            return;
+          }
+          if (perfil === 'TUTOR_PUERTA' && !puertaAsignada) {
+            showToast('Ingrese la puerta asignada para el perfil de puerta.');
+            return;
+          }
 
-        ensureStateExtensions(appState);
+          ensureStateExtensions(appState);
 
-        const idxByEdit = editingPerfilCode
-          ? appState.accessProfiles.findIndex(p => p.codigoPerfil === editingPerfilCode)
-          : -1;
-        const idxByUser = appState.accessProfiles.findIndex(
-          p => String(p.usuario || '').trim().toLowerCase() === usuario
-        );
-        const targetIdx = idxByEdit >= 0 ? idxByEdit : idxByUser;
+          const idxByEdit = editingPerfilCode
+            ? appState.accessProfiles.findIndex(p => p.codigoPerfil === editingPerfilCode)
+            : -1;
+          const idxByUser = appState.accessProfiles.findIndex(
+            p => String(p.usuario || '').trim().toLowerCase() === usuario
+          );
+          const targetIdx = idxByEdit >= 0 ? idxByEdit : idxByUser;
 
-        const esGlobalAdmin = perfil === 'ADMINISTRADOR' && permisosAcceso.verTodasLasSedes;
-        const codigoFinal = targetIdx >= 0
-          ? appState.accessProfiles[targetIdx].codigoPerfil
-          : `PERF-${sedeCode}-${Date.now().toString().slice(-5)}`;
+          const esGlobalAdmin = perfil === 'ADMINISTRADOR' && permisosAcceso.verTodasLasSedes;
+          const codigoFinal = targetIdx >= 0
+            ? appState.accessProfiles[targetIdx].codigoPerfil
+            : `PERF-${sedeCode}-${Date.now().toString().slice(-5)}`;
 
-        const estadoActual = targetIdx >= 0 ? (appState.accessProfiles[targetIdx].estado || 'ACTIVO') : 'ACTIVO';
+          const estadoActual = targetIdx >= 0 ? (appState.accessProfiles[targetIdx].estado || 'ACTIVO') : 'ACTIVO';
 
-        const perfilGuardado = {
-          codigoPerfil: codigoFinal,
-          usuario,
-          clave,
-          perfil,
-          nombre,
-          codigoSede: esGlobalAdmin ? 'TODAS' : sedeCode,
-          nombreSede: esGlobalAdmin ? 'Todas las Sedes' : sedeCfg.nombreSede,
-          gradoAsignado,
-          aulasAsignadas: Array.from(new Set(selAulas)),
-          puertaAsignada,
-          permisosAcceso,
-          estado: estadoActual
-        };
+          const perfilGuardado = {
+            codigoPerfil: codigoFinal,
+            usuario,
+            clave,
+            perfil,
+            nombre,
+            codigoSede: esGlobalAdmin ? 'TODAS' : sedeCode,
+            nombreSede: esGlobalAdmin ? 'Todas las Sedes' : sedeCfg.nombreSede,
+            gradoAsignado,
+            aulasAsignadas: Array.from(new Set(selAulas)),
+            puertaAsignada,
+            permisosAcceso,
+            estado: estadoActual
+          };
 
-        if (targetIdx >= 0) {
-          appState.accessProfiles[targetIdx] = Object.assign({}, appState.accessProfiles[targetIdx], perfilGuardado);
-        } else {
-          appState.accessProfiles.push(perfilGuardado);
-        }
+          if (targetIdx >= 0) {
+            appState.accessProfiles[targetIdx] = Object.assign({}, appState.accessProfiles[targetIdx], perfilGuardado);
+          } else {
+            appState.accessProfiles.push(perfilGuardado);
+          }
 
-        if (currentUser && String(currentUser.usuario || '').trim().toLowerCase() === usuario) {
-          currentUser = Object.assign({}, currentUser, perfilGuardado);
-        }
+          if (currentUser && String(currentUser.usuario || '').trim().toLowerCase() === usuario) {
+            currentUser = Object.assign({}, currentUser, perfilGuardado);
+          }
 
-        editingPerfilCode = null;
-        if (btnSubmitPerf) btnSubmitPerf.textContent = 'Crear y Guardar Perfil';
+          editingPerfilCode = null;
+          syncModoFormularioPerfil(null);
 
-        saveState(appState, 'UPSERT_PERFIL_SEDE_AULA', { perfil: perfilGuardado });
-        renderCurrentTab();
-        showToast(targetIdx >= 0
-          ? `Perfil "${usuario}" actualizado.`
-          : `Perfil "${usuario}" creado.`);
-      });
-    }
+          saveState(appState, 'UPSERT_PERFIL_SEDE_AULA', { perfil: perfilGuardado });
+          lastPushedSerialized = JSON.stringify(appState);
+          renderCurrentTab();
+          showToast(targetIdx >= 0 ? `Perfil "${usuario}" actualizado.` : `Perfil "${usuario}" creado.`);
+        });
+      }
 
       container.querySelectorAll('[data-change-rol-perf]').forEach(sel => {
         sel.addEventListener('change', () => {
@@ -3576,6 +3569,7 @@ function getDefaultPermisosPorPerfil(perfil = 'TUTOR_AULA', codigoSede = '') {
             currentUser = Object.assign({}, currentUser, perf);
           }
           saveState(appState, 'UPSERT_PERFIL_SEDE_AULA', { perfil: perf });
+          lastPushedSerialized = JSON.stringify(appState);
           renderCurrentTab();
           showToast(`Perfil de ${perf.usuario} actualizado a ${perf.perfil}.`);
         });
@@ -3585,9 +3579,17 @@ function getDefaultPermisosPorPerfil(perfil = 'TUTOR_AULA', codigoSede = '') {
         btn.addEventListener('click', () => {
           const perf = appState.accessProfiles.find(p => p.codigoPerfil === btn.dataset.togglePerf);
           if (!perf) return;
+          if (perf.usuario === 'admin.general') {
+            showToast('No se puede desactivar el administrador general.');
+            return;
+          }
           perf.estado = perf.estado === 'ACTIVO' ? 'INACTIVO' : 'ACTIVO';
-          if (editingPerfilCode === perf.codigoPerfil) editingPerfilCode = null;
+          if (editingPerfilCode === perf.codigoPerfil) {
+            editingPerfilCode = null;
+            syncModoFormularioPerfil(null);
+          }
           saveState(appState, 'TOGGLE_PERFIL', { codigoPerfil: perf.codigoPerfil, estado: perf.estado });
+          lastPushedSerialized = JSON.stringify(appState);
           renderCurrentTab();
           showToast(`Perfil ${perf.usuario} marcado como ${perf.estado}.`);
         });
@@ -3598,12 +3600,17 @@ function getDefaultPermisosPorPerfil(perfil = 'TUTOR_AULA', codigoSede = '') {
           const idx = appState.accessProfiles.findIndex(p => p.codigoPerfil === btn.dataset.delPerf);
           if (idx === -1) return;
           const borrado = appState.accessProfiles[idx];
+          if (borrado.usuario === 'admin.general') {
+            showToast('No se puede eliminar el administrador general.');
+            return;
+          }
           if (editingPerfilCode === borrado.codigoPerfil) {
             editingPerfilCode = null;
-            if (btnSubmitPerf) btnSubmitPerf.textContent = 'Crear y Guardar Perfil';
+            syncModoFormularioPerfil(null);
           }
           appState.accessProfiles.splice(idx, 1);
           saveState(appState, 'DELETE_PERFIL', { codigoPerfil: borrado.codigoPerfil, usuario: borrado.usuario });
+          lastPushedSerialized = JSON.stringify(appState);
           renderCurrentTab();
           showToast(`Perfil ${borrado.usuario} eliminado.`);
         });
