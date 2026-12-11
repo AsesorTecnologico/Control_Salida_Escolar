@@ -1576,7 +1576,7 @@ async function pullStateFromCloud(forceApply = false) {
               <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-indigo-50 text-indigo-800">${aulasSede.length} aula(s) permanente(s)</span>
             </div>
 
-            <form id="aulaSedeForm" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 mb-4 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+            <form id="aulaSedeForm" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3 mb-4 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
               <div>
                 <label class="block text-[11px] font-bold text-slate-700 mb-1">Nombre del Aula</label>
                 <input id="inpNombreAula" type="text" required value="${aulaEnEdicion ? aulaEnEdicion.nombreAula : ''}"
@@ -1596,6 +1596,12 @@ async function pullStateFromCloud(forceApply = false) {
                   <option value="">— General / Sin grado fijo —</option>
                   ${sedeCfg.grados.map(g => `<option value="${g}" ${aulaEnEdicion && aulaEnEdicion.grado === g ? 'selected' : ''}>${g}</option>`).join('')}
                 </select>
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-700 mb-1">Sección</label>
+                <input id="inpSeccionAula" type="text" value="${aulaEnEdicion ? (aulaEnEdicion.seccion || '') : ''}"
+                  placeholder="Ej. A, B, C..."
+                  class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold" />
               </div>
               <div>
                 <label class="block text-[11px] font-bold text-slate-700 mb-1">Ingreso Aula (opcional)</label>
@@ -1628,7 +1634,7 @@ async function pullStateFromCloud(forceApply = false) {
                     <div class="text-xs font-extrabold text-slate-900">
                       ${a.nombreAula}
                       <span class="text-blue-700 font-semibold">[${a.nivel || 'Primaria'}]</span>
-                      ${a.grado ? `<span class="text-slate-600 font-semibold">(${a.grado})</span>` : ''}
+                      ${a.grado ? `<span class="text-slate-600 font-semibold">(${a.grado}${a.seccion ? ` • Sec. ${a.seccion}` : ''})</span>` : (a.seccion ? `<span class="text-slate-600 font-semibold">(Sec. ${a.seccion})</span>` : '')}
                     </div>
                     <div class="text-[11px] text-slate-500 mt-0.5">
                       ${a.horaIngreso ? `Ingreso ${a.horaIngreso}` : 'Sin ingreso'}
@@ -1643,7 +1649,6 @@ async function pullStateFromCloud(forceApply = false) {
                 </div>
               `).join('') : `<p class="text-xs text-slate-400">No hay aulas permanentes creadas en esta sede.</p>`}
             </div>
-          </div>
 
           <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div class="space-y-4 h-fit">
@@ -1674,7 +1679,7 @@ async function pullStateFromCloud(forceApply = false) {
                     <select id="inpAulaAlumno" required
                       class="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-blue-600">
                       ${aulasSede.length
-                        ? aulasSede.map(au => `<option value="${au.nombreAula}">${au.nombreAula}</option>`).join('')
+                        ? aulasSede.map(au => `<option value="${au.nombreAula}">${au.nombreAula}${au.grado ? ` — ${au.grado}` : ''}${au.seccion ? ` (Sec. ${au.seccion})` : ''}</option>`).join('')
                         : `<option value="Aula General">Aula General</option>`}
                     </select>
                   </div>
@@ -1746,6 +1751,7 @@ async function pullStateFromCloud(forceApply = false) {
         e.preventDefault();
         const nombreAula = document.getElementById('inpNombreAula').value.trim();
         const grado = document.getElementById('inpGradoAula').value;
+        const seccion = (document.getElementById('inpSeccionAula')?.value || '').trim();
         if (!nombreAula) return;
 
         const nivelSeleccionado = document.getElementById('inpNivelAula').value || getNivelDeGrado(grado);
@@ -1764,55 +1770,38 @@ async function pullStateFromCloud(forceApply = false) {
             aulaObj.nombreAula = nombreAula;
             aulaObj.nivel = nivelSeleccionado;
             aulaObj.grado = grado;
+            aulaObj.seccion = seccion;
             aulaObj.horaIngreso = horaIngreso;
             aulaObj.horaSalida = horaSalida;
             aulaObj.horarioPersonalizado = horarioPersonalizado;
             appState.tbl_alumnos.forEach(al => {
               if (al.codigoSede === sedeCode && al.aula === anteriorNombre) {
                 al.aula = nombreAula;
+                if (grado) al.grado = grado;
+                if (seccion) al.seccion = seccion;
               }
             });
             deduplicarAulasEnEstado(appState);
             syncTableEvent('UPDATE_AULA_PERMANENTE', { aula: aulaObj });
-            showToast(`Aula permanente actualizada a "${nombreAula}" (${nivelSeleccionado}).`);
+            showToast(`Aula permanente actualizada a "${nombreAula}"${seccion ? ` (Sec. ${seccion})` : ''}.`);
           }
           editingAulaId = null;
         } else {
-          const claveNueva = normalizarClaveAulaGrupo(sedeCode, nombreAula, grado);
-          const existenteIdx = (appState.tbl_aulas_permanentes || []).findIndex(
-            x => normalizarClaveAulaGrupo(x.codigoSede, x.nombreAula, x.grado || '') === claveNueva
-          );
-          let aulaGuardada;
-          if (existenteIdx >= 0) {
-            aulaGuardada = Object.assign(
-              {},
-              appState.tbl_aulas_permanentes[existenteIdx],
-              {
-                nombreAula,
-                nivel: nivelSeleccionado,
-                grado,
-                horaIngreso,
-                horaSalida,
-                horarioPersonalizado
-              }
-            );
-            appState.tbl_aulas_permanentes[existenteIdx] = aulaGuardada;
-          } else {
-            aulaGuardada = {
-              idAula: `AULA-${sedeCode}-${Date.now().toString().slice(-5)}`,
-              codigoSede: sedeCode,
-              nombreAula,
-              nivel: nivelSeleccionado,
-              grado,
-              horaIngreso,
-              horaSalida,
-              horarioPersonalizado
-            };
-            appState.tbl_aulas_permanentes.push(aulaGuardada);
-          }
+          const aulaGuardada = {
+            idAula: `AULA-${sedeCode}-${Date.now().toString().slice(-5)}`,
+            codigoSede: sedeCode,
+            nombreAula,
+            nivel: nivelSeleccionado,
+            grado,
+            seccion,
+            horaIngreso,
+            horaSalida,
+            horarioPersonalizado
+          };
+          appState.tbl_aulas_permanentes.push(aulaGuardada);
           deduplicarAulasEnEstado(appState);
           syncTableEvent('CREATE_AULA_PERMANENTE', { aula: aulaGuardada });
-          showToast(`Aula permanente "${nombreAula}" guardada en ${sedeCfg.nombreSede} (${nivelSeleccionado}).`);
+          showToast(`Aula permanente "${nombreAula}"${seccion ? ` (Sec. ${seccion})` : ''} guardada en ${sedeCfg.nombreSede}.`);
         }
 
         saveState();
@@ -2100,13 +2089,9 @@ function esProcesoTerminado(alumno) {
   const gradoClaveUsuario = tieneGrado ? normalizarGradoClave(userObj.gradoAsignado) : '';
 
   if (userObj.perfil === 'TUTOR_AULA') {
-    // Nunca debe ver otras aulas; exige tener aula(s) asignada(s)
     if (!aulasUsuario.length) return [];
     const setAulas = new Set(aulasUsuario);
     lista = lista.filter(a => setAulas.has(normalizarTextoComparacion(a.aula)));
-    if (tieneGrado) {
-      lista = lista.filter(a => normalizarGradoClave(a.grado) === gradoClaveUsuario);
-    }
     return lista;
   }
 
@@ -3035,9 +3020,9 @@ function getDefaultPermisosPorPerfil(perfil = 'TUTOR_AULA', codigoSede = '') {
                 <div id="wrapCheckboxesAulas" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                   ${aulasSede.length ? aulasSede.map(a => `
                     <label class="flex items-center gap-2 p-2 rounded-lg border border-slate-200 hover:bg-blue-50/50 text-xs cursor-pointer">
-                      <input type="checkbox" data-chk-aula="1" value="${a.nombreAula}" data-grado-aula="${a.grado || ''}" class="rounded border-slate-300" />
+                      <input type="checkbox" data-chk-aula="1" value="${a.nombreAula}" data-grado-aula="${a.grado || ''}" data-seccion-aula="${a.seccion || ''}" class="rounded border-slate-300" />
                       <span class="font-bold text-slate-800">${a.nombreAula}</span>
-                      ${a.grado ? `<span class="text-[11px] text-slate-500">(${a.grado})</span>` : ''}
+                      ${(a.grado || a.seccion) ? `<span class="text-[11px] text-slate-500">(${[a.grado, a.seccion ? `Sec. ${a.seccion}` : ''].filter(Boolean).join(' • ')})</span>` : ''}
                     </label>
                   `).join('') : `
                     <label class="flex items-center gap-2 p-2 rounded-lg border border-slate-200 text-xs">
@@ -3228,7 +3213,7 @@ function getDefaultPermisosPorPerfil(perfil = 'TUTOR_AULA', codigoSede = '') {
                 <label class="block text-[11px] font-bold text-slate-700 mb-1">Aula</label>
                 <select id="selProgAula" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold">
                   ${aulasSede.length
-                    ? aulasSede.map(a => `<option value="${a.nombreAula}">${a.nombreAula}</option>`).join('')
+                    ? aulasSede.map(a => `<option value="${a.nombreAula}">${a.nombreAula}${a.grado ? ` — ${a.grado}` : ''}${a.seccion ? ` (Sec. ${a.seccion})` : ''}</option>`).join('')
                     : `<option value="Aula General">Aula General</option>`}
                 </select>
               </div>
