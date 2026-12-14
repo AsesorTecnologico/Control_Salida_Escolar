@@ -1434,16 +1434,6 @@ async function pullStateFromCloud(forceApply = false) {
         return renderTutorGateFlow(container);
       }
 
-      ${progTutorActual.length ? `
-        <div class="mb-3 flex flex-wrap gap-2">
-          ${progTutorActual.map(pr => `
-            <span class="px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 text-[11px] font-semibold text-slate-700">
-              ${pr.aula} &bull; ${pr.diasTurno} &bull; <span class="font-mono text-emerald-800">${pr.horaIngreso} - ${pr.horaSalida}</span>
-            </span>
-          `).join('')}
-        </div>
-      ` : ''}
-
       if (currentUser.perfil === 'TUTOR_AULA') {
         activeTab = 'aulaModule';
         return renderTutorAulaModule(container);
