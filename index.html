@@ -996,6 +996,8 @@ function dispararAvisoAlertaAlternativo(cantidadAlertas) {
     let activeTab = '';
     let selectedSedeForAdmin = SEDES_Y_GRADOS[0].codigoSede;
     let editingAulaId = null;
+    let tutorAulaGradoFilter = '';
+    let tutorAulaAulaFilter = '';
     let tutorPuertaApellidoQuery = '';
     let tutorPuertaGradoFilter = '';
     let tutorPuertaAulaFilter = '';
@@ -2152,6 +2154,27 @@ function getAlumnosVisiblesParaUsuario(userObj) {
 
       const alumnosSede = getAlumnosVisiblesParaUsuario(currentUser);
 
+      const gradosAulaDisponibles = Array.from(new Set([
+        ...(sedeCfg.grados || []),
+        ...alumnosSede.map(a => a.grado).filter(Boolean)
+      ]));
+
+      const aulasAulaDisponibles = Array.from(new Set([
+        ...getAulasPermanentesDeSede(sedeCode).map(au => au.nombreAula).filter(Boolean),
+        ...alumnosSede.map(a => a.aula).filter(Boolean)
+      ]));
+
+      const alumnosFiltradosAula = alumnosSede.filter(a => {
+        if (tutorAulaGradoFilter && normalizarGradoClave(a.grado) !== normalizarGradoClave(tutorAulaGradoFilter)) return false;
+        if (tutorAulaAulaFilter && normalizarTextoComparacion(a.aula) !== normalizarTextoComparacion(tutorAulaAulaFilter)) return false;
+        return true;
+      });
+
+      const alumnosConAlarma = alumnosFiltradosAula.filter(
+        a => (a.alarmaActiva || a.etapaFlujo === FLOW_STEP.NOTIFICADO_AULA) && a.asistencia === ASISTENCIA.PRESENTE
+      );
+
+
       const gradosDisponibles = Array.from(new Set([
         ...(sedeCfg.grados || []),
         ...alumnosSede.map(a => a.grado).filter(Boolean)
@@ -2173,8 +2196,8 @@ const aulasDisponibles = (currentUser.perfil !== 'ADMINISTRADOR' && aulasAsignad
 
       const alumnosFiltrados = alumnosSede.filter(a => {
         if (!coincideApellido(a.nombreAlumno, tutorPuertaApellidoQuery)) return false;
-        if (tutorPuertaGradoFilter && a.grado !== tutorPuertaGradoFilter) return false;
-        if (tutorPuertaAulaFilter && a.aula !== tutorPuertaAulaFilter) return false;
+        if (tutorPuertaGradoFilter && normalizarGradoClave(a.grado) !== normalizarGradoClave(tutorPuertaGradoFilter)) return false;
+        if (tutorPuertaAulaFilter && normalizarTextoComparacion(a.aula) !== normalizarTextoComparacion(tutorPuertaAulaFilter)) return false;
         return true;
       });
 
@@ -2481,6 +2504,34 @@ const aulasDisponibles = (currentUser.perfil !== 'ADMINISTRADOR' && aulasAsignad
             <h2 class="text-base font-extrabold text-slate-900 mb-1">Módulo Tutor de Aula — ${sedeCfg.nombreSede} (${appState.fechaOperativa})</h2>
             <p class="text-xs text-slate-500 mb-4">Al indicar que el alumno va a la puerta se desactiva su alarma. Todos inician como <strong>PRESENTE</strong> cada día.</p>
 
+
+            <div class="mb-4 grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-center">
+              <select id="selFiltroGradoAula"
+                class="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600">
+                <option value="">Todos los Grados</option>
+                ${gradosAulaDisponibles.map(g => `<option value="${g}" ${tutorAulaGradoFilter === g ? 'selected' : ''}>${g}</option>`).join('')}
+              </select>
+
+              <select id="selFiltroAulaModulo"
+                class="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600">
+                <option value="">Todas las Aulas</option>
+                ${aulasAulaDisponibles.map(au => `<option value="${au}" ${tutorAulaAulaFilter === au ? 'selected' : ''}>${au}</option>`).join('')}
+              </select>
+
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-[11px] font-semibold text-slate-500">
+                  ${alumnosFiltradosAula.length} de ${alumnosSede.length} alumno(s)
+                </span>
+                ${(tutorAulaGradoFilter || tutorAulaAulaFilter) ? `
+                  <button id="btnLimpiarFiltrosAula" type="button"
+                    class="px-3 py-1.5 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-bold transition whitespace-nowrap">
+                    Limpiar Filtros
+                  </button>
+                ` : ''}
+              </div>
+            </div>
+
+
             <div class="overflow-x-auto border border-slate-200 rounded-xl">
               <table class="w-full text-left text-xs">
                 <thead class="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
@@ -2541,6 +2592,33 @@ const aulasDisponibles = (currentUser.perfil !== 'ADMINISTRADOR' && aulasAsignad
           tutorAulaIndicarVanAPuerta(alumnosConAlarma.map(x => x.codigoAlumno));
         });
       }
+
+      // ---> PEGA AQUÍ EL BLOQUE <---
+      const selGradoAula = document.getElementById('selFiltroGradoAula');
+      if (selGradoAula) {
+        selGradoAula.addEventListener('change', e => {
+          tutorAulaGradoFilter = e.target.value;
+          renderCurrentTab();
+        });
+      }
+
+      const selAulaMod = document.getElementById('selFiltroAulaModulo');
+      if (selAulaMod) {
+        selAulaMod.addEventListener('change', e => {
+          tutorAulaAulaFilter = e.target.value;
+          renderCurrentTab();
+        });
+      }
+
+      const btnLimpiarAula = document.getElementById('btnLimpiarFiltrosAula');
+      if (btnLimpiarAula) {
+        btnLimpiarAula.addEventListener('click', () => {
+          tutorAulaGradoFilter = '';
+          tutorAulaAulaFilter = '';
+          renderCurrentTab();
+        });
+      }
+      // ---> HASTA AQUÍ <---
 
       container.querySelectorAll('[data-falta-aula]').forEach(btn => {
         btn.addEventListener('click', () => tutorAulaMarcarFalta(btn.dataset.faltaAula));
