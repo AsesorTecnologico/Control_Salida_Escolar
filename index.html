@@ -2108,117 +2108,43 @@ function esProcesoTerminado(alumno) {
     }
 
 
-function tieneRestriccionGrado(gradoVal) {
-      const g = String(gradoVal || '').trim().toLowerCase();
-      return Boolean(g && !['todos', 'todos los grados', 'all', 'ninguno', 'sin grado', 'general'].includes(g));
-    }
-
-    function coincideGradoAsignado(alumnoGrado, perfilGrado) {
-      if (!tieneRestriccionGrado(perfilGrado)) return true;
-      const aNorm = normalizarGradoClave(alumnoGrado);
-      const pNorm = normalizarGradoClave(perfilGrado);
-      return aNorm === pNorm || String(alumnoGrado || '').trim().toLowerCase() === String(perfilGrado || '').trim().toLowerCase();
-    }
-
-    function getAlumnosDePerfil(perfObj) {
-      if (!perfObj) return [];
-      const alumnosAll = Array.isArray(appState.tbl_alumnos) ? appState.tbl_alumnos : [];
-      if (perfObj.perfil === 'ADMINISTRADOR' && (!perfObj.codigoSede || perfObj.codigoSede === 'TODAS')) {
-        return alumnosAll;
-      }
-
-      const sedeNorm = String(perfObj.codigoSede || '').trim().toUpperCase();
-      let lista = alumnosAll.filter(a => String(a.codigoSede || '').trim().toUpperCase() === sedeNorm);
-
-      const aulasPerf = Array.isArray(perfObj.aulasAsignadas)
-        ? perfObj.aulasAsignadas.map(x => String(x || '').trim().toLowerCase()).filter(Boolean)
-        : [];
-      const tieneGrado = tieneRestriccionGrado(perfObj.gradoAsignado);
-
-      if (aulasPerf.length > 0) {
-        const setAulas = new Set(aulasPerf);
-        lista = lista.filter(a => setAulas.has(String(a.aula || '').trim().toLowerCase()));
-      }
-
-      if (tieneGrado) {
-        lista = lista.filter(a => coincideGradoAsignado(a.grado, perfObj.gradoAsignado));
-      }
-
-      return lista;
-    }
-
-    function getAlumnosVisiblesParaUsuario(userObj) {
+function getAlumnosVisiblesParaUsuario(userObj) {
       if (!userObj) return [];
-      const alumnosAll = Array.isArray(appState.tbl_alumnos) ? appState.tbl_alumnos : [];
+      syncCurrentUserFromState();
 
+      const alumnosAll = Array.isArray(appState.tbl_alumnos) ? appState.tbl_alumnos : [];
       if (userObj.perfil === 'ADMINISTRADOR' && (!userObj.codigoSede || userObj.codigoSede === 'TODAS')) {
         return alumnosAll;
       }
 
-      const sedeNorm = String(userObj.codigoSede || '').trim().toUpperCase();
-      let lista = alumnosAll.filter(
-        a => String(a.codigoSede || '').trim().toUpperCase() === sedeNorm
+      const sedeUsuario = normalizarTextoComparacion(userObj.codigoSede);
+      const alumnosSede = alumnosAll.filter(
+        a => normalizarTextoComparacion(a.codigoSede) === sedeUsuario
       );
 
+      if (userObj.perfil === 'TUTOR_PUERTA') {
+        return alumnosSede;
+      }
+
+      let lista = alumnosSede.slice();
       const aulasUsuario = Array.isArray(userObj.aulasAsignadas)
-        ? userObj.aulasAsignadas.map(x => String(x || '').trim().toLowerCase()).filter(Boolean)
+        ? userObj.aulasAsignadas.map(x => normalizarTextoComparacion(x)).filter(Boolean)
         : [];
-      const tieneGrado = tieneRestriccionGrado(userObj.gradoAsignado);
+      const tieneGrado = tieneGradoEspecificoAsignado(userObj.gradoAsignado);
+      const gradoClaveUsuario = tieneGrado ? normalizarGradoClave(userObj.gradoAsignado) : '';
 
       if (aulasUsuario.length > 0) {
         const setAulas = new Set(aulasUsuario);
-        lista = lista.filter(a => setAulas.has(String(a.aula || '').trim().toLowerCase()));
+        const porAula = lista.filter(a => setAulas.has(normalizarTextoComparacion(a.aula)));
+        if (porAula.length > 0) lista = porAula;
       }
 
       if (tieneGrado) {
-        lista = lista.filter(a => coincideGradoAsignado(a.grado, userObj.gradoAsignado));
+        const porGrado = lista.filter(a => normalizarGradoClave(a.grado) === gradoClaveUsuario);
+        if (porGrado.length > 0) lista = porGrado;
       }
 
-      return lista;
-    }
-
-    function obtenerGradosYAulasRelacionados(sedeCode, alumnosBase, gradoSeleccionado, aulaSeleccionada) {
-      const aulasSede = getAulasPermanentesDeSede(sedeCode);
-
-      const gradosSet = new Set(
-        alumnosBase.map(a => a.grado).filter(Boolean)
-      );
-      if (gradoSeleccionado) gradosSet.add(gradoSeleccionado);
-
-      const gradosDisponibles = Array.from(gradosSet);
-
-      const alumnosParaAulas = gradoSeleccionado
-        ? alumnosBase.filter(a => coincideGradoAsignado(a.grado, gradoSeleccionado))
-        : alumnosBase;
-
-      const aulasPorAlumnos = new Set(alumnosParaAulas.map(a => a.aula).filter(Boolean));
-      const aulasPorConfig = gradoSeleccionado
-        ? aulasSede
-            .filter(au => !au.grado || coincideGradoAsignado(au.grado, gradoSeleccionado))
-            .filter(au => {
-              // Solo incluir aulas de configuración si el usuario tiene acceso a ellas o no tiene restricción de aula
-              const tieneAlumnosEnSede = alumnosBase.some(
-                al => String(al.aula || '').trim().toLowerCase() === String(au.nombreAula || '').trim().toLowerCase()
-              );
-              return tieneAlumnosEnSede;
-            })
-            .map(au => au.nombreAula)
-        : aulasSede
-            .filter(au => alumnosBase.some(
-              al => String(al.aula || '').trim().toLowerCase() === String(au.nombreAula || '').trim().toLowerCase()
-            ))
-            .map(au => au.nombreAula);
-
-      const aulasSet = new Set([...aulasPorAlumnos, ...aulasPorConfig]);
-      const aulasDisponibles = Array.from(aulasSet);
-
-      const aulaValida = aulaSeleccionada && aulasDisponibles.some(
-        au => normalizarTextoComparacion(au) === normalizarTextoComparacion(aulaSeleccionada)
-      )
-        ? aulaSeleccionada
-        : '';
-
-      return { gradosDisponibles, aulasDisponibles, aulaValida };
+      return lista.length > 0 ? lista : alumnosSede;
     }
 
     function renderTutorGateFlow(container) {
