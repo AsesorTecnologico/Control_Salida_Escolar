@@ -1590,7 +1590,7 @@ async function pullStateFromCloud(forceApply = false) {
       const aulaEnEdicion = editingAulaId ? aulasSede.find(x => x.idAula === editingAulaId) : null;
 
       container.innerHTML = `
-        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div class="space-y-6 fade-in">
           ${renderAdminSedeSelectorHtml()}
 
           <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
@@ -1599,10 +1599,10 @@ async function pullStateFromCloud(forceApply = false) {
                 <h2 class="text-base font-extrabold text-slate-900">Aulas Permanentes — ${sedeCfg.nombreSede}</h2>
                 <p class="text-xs text-slate-500">Se crean una sola vez y perduran en todos los días (puede editarlas, actualizarlas o eliminarlas).</p>
               </div>
-              <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-indigo-50 text-indigo-800">${aulasSede.length} aula(s) permanente(s)</span>
+              <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-indigo-50 text-indigo-800">${aulasUnicas.length} aula(s) permanente(s)</span>
             </div>
 
-            <form id="aulaSedeForm" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-4 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+            <form id="aulaSedeForm" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3 mb-4 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
               <div>
                 <label class="block text-[11px] font-bold text-slate-700 mb-1">Nombre del Aula</label>
                 <input id="inpNombreAula" type="text" required value="${aulaEnEdicion ? aulaEnEdicion.nombreAula : ''}"
