@@ -2118,33 +2118,33 @@ function getAlumnosVisiblesParaUsuario(userObj) {
       }
 
       const sedeUsuario = normalizarTextoComparacion(userObj.codigoSede);
-      let lista = alumnosAll.filter(
+      const alumnosSede = alumnosAll.filter(
         a => normalizarTextoComparacion(a.codigoSede) === sedeUsuario
       );
 
+      if (userObj.perfil === 'TUTOR_PUERTA') {
+        return alumnosSede;
+      }
+
+      let lista = alumnosSede.slice();
       const aulasUsuario = Array.isArray(userObj.aulasAsignadas)
         ? userObj.aulasAsignadas.map(x => normalizarTextoComparacion(x)).filter(Boolean)
         : [];
-
       const tieneGrado = tieneGradoEspecificoAsignado(userObj.gradoAsignado);
       const gradoClaveUsuario = tieneGrado ? normalizarGradoClave(userObj.gradoAsignado) : '';
 
       if (aulasUsuario.length > 0) {
         const setAulas = new Set(aulasUsuario);
-        const filtradosAula = lista.filter(a => setAulas.has(normalizarTextoComparacion(a.aula)));
-        if (filtradosAula.length > 0 || !tieneGrado) {
-          lista = filtradosAula;
-        }
+        const porAula = lista.filter(a => setAulas.has(normalizarTextoComparacion(a.aula)));
+        if (porAula.length > 0) lista = porAula;
       }
 
       if (tieneGrado) {
-        const filtradosGrado = lista.filter(a => normalizarGradoClave(a.grado) === gradoClaveUsuario);
-        if (filtradosGrado.length > 0 || aulasUsuario.length === 0) {
-          lista = filtradosGrado;
-        }
+        const porGrado = lista.filter(a => normalizarGradoClave(a.grado) === gradoClaveUsuario);
+        if (porGrado.length > 0) lista = porGrado;
       }
 
-      return lista;
+      return lista.length > 0 ? lista : alumnosSede;
     }
 
     function renderTutorGateFlow(container) {
@@ -3226,7 +3226,7 @@ function getDefaultPermisosPorPerfil(perfil = 'TUTOR_AULA', codigoSede = '') {
                       : (p.perfil === 'TUTOR_AULA'
                           ? `${p.gradoAsignado || 'Todos'} • ${(p.aulasAsignadas && p.aulasAsignadas.length) ? p.aulasAsignadas.join(', ') : 'Todas las aulas'} (${alumnosAsignadosPerf.length} alumno(s))`
                           : `${p.nombreSede || sedeCfg.nombreSede} (${alumnosAsignadosPerf.length} alumno(s))`);
-                        const permsList = Object.entries(p.permisosAcceso || {})
+                       const permsList = Object.entries(p.permisosAcceso || {})
                       .filter(([, v]) => !!v)
                       .map(([k]) => k.replace(/^puede/, '').replace(/^ver/, 'Ver '));
                     const permsTxt = permsList.length ? permsList.join(', ') : 'Básico';
