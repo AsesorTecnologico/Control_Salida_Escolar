@@ -1602,7 +1602,7 @@ async function pullStateFromCloud(forceApply = false) {
               <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-indigo-50 text-indigo-800">${aulasSede.length} aula(s) permanente(s)</span>
             </div>
 
-            <form id="aulaSedeForm" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3 mb-4 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+            <form id="aulaSedeForm" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-4 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
               <div>
                 <label class="block text-[11px] font-bold text-slate-700 mb-1">Nombre del Aula</label>
                 <input id="inpNombreAula" type="text" required value="${aulaEnEdicion ? aulaEnEdicion.nombreAula : ''}"
@@ -1653,11 +1653,11 @@ async function pullStateFromCloud(forceApply = false) {
               </div>
             </form>
 
-            <div class="flex flex-wrap gap-2">
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               ${aulasUnicas.length ? aulasUnicas.map(a => `
                 <div class="p-3.5 rounded-xl border border-slate-200 bg-white flex items-center justify-between gap-2">
-                  <div>
-                    <div class="text-xs font-extrabold text-slate-900">
+                  <div class="min-w-0">
+                    <div class="text-xs font-extrabold text-slate-900 truncate">
                       ${a.nombreAula}
                       <span class="text-blue-700 font-semibold">[${a.nivel || 'Primaria'}]</span>
                       ${a.grado ? `<span class="text-slate-600 font-semibold">(${a.grado}${a.seccion ? ` • Sec. ${a.seccion}` : ''})</span>` : (a.seccion ? `<span class="text-slate-600 font-semibold">(Sec. ${a.seccion})</span>` : '')}
@@ -1675,6 +1675,7 @@ async function pullStateFromCloud(forceApply = false) {
                 </div>
               `).join('') : `<p class="text-xs text-slate-400">No hay aulas permanentes creadas en esta sede.</p>`}
             </div>
+          </div>
 
           <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div class="space-y-4 h-fit">
