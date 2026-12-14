@@ -1151,9 +1151,9 @@ function dispararAvisoAlertaAlternativo(cantidadAlertas) {
         stopContinuousAlarmLoop();
         currentUser = null;
         editingAulaId = null;
-        tutorPuertaApellidoQuery = '';
         tutorPuertaGradoFilter = '';
         tutorPuertaAulaFilter = '';
+        tutorPuertaApellidoQuery = '';
         tutorPuertaSelectedIds.clear();
         document.getElementById('appShell').classList.add('hidden');
         document.getElementById('loginScreen').classList.remove('hidden');
@@ -2092,16 +2092,45 @@ function esProcesoTerminado(alumno) {
       return !['todos', 'todos los grados', 'all', 'ninguno', 'sin grado', 'general'].includes(g);
     }
 
-    function getAlumnosVisiblesParaUsuario(userObj) {
+
+    function getAlumnosDePerfil(perfObj) {
+      if (!perfObj) return [];
+      const alumnosAll = Array.isArray(appState.tbl_alumnos) ? appState.tbl_alumnos : [];
+      if (perfObj.perfil === 'ADMINISTRADOR' && (!perfObj.codigoSede || perfObj.codigoSede === 'TODAS')) {
+        return alumnosAll;
+      }
+
+      const sedeNorm = normalizarTextoComparacion(perfObj.codigoSede);
+      let lista = alumnosAll.filter(a => normalizarTextoComparacion(a.codigoSede) === sedeNorm);
+
+      const aulasPerf = Array.isArray(perfObj.aulasAsignadas)
+        ? perfObj.aulasAsignadas.map(x => normalizarTextoComparacion(x)).filter(Boolean)
+        : [];
+      const tieneGrado = tieneGradoEspecificoAsignado(perfObj.gradoAsignado);
+      const gradoClave = tieneGrado ? normalizarGradoClave(perfObj.gradoAsignado) : '';
+
+      if (aulasPerf.length > 0) {
+        const setAulas = new Set(aulasPerf);
+        lista = lista.filter(a => setAulas.has(normalizarTextoComparacion(a.aula)));
+      }
+      if (tieneGrado) {
+        lista = lista.filter(a => normalizarGradoClave(a.grado) === gradoClave);
+      }
+      return lista;
+    }
+
+
+function getAlumnosVisiblesParaUsuario(userObj) {
       if (!userObj) return [];
       syncCurrentUserFromState();
 
+      const alumnosAll = Array.isArray(appState.tbl_alumnos) ? appState.tbl_alumnos : [];
       if (userObj.perfil === 'ADMINISTRADOR' && (!userObj.codigoSede || userObj.codigoSede === 'TODAS')) {
-        return Array.isArray(appState.tbl_alumnos) ? appState.tbl_alumnos : [];
+        return alumnosAll;
       }
 
       const sedeUsuario = normalizarTextoComparacion(userObj.codigoSede);
-      let lista = (appState.tbl_alumnos || []).filter(
+      let lista = alumnosAll.filter(
         a => normalizarTextoComparacion(a.codigoSede) === sedeUsuario
       );
 
@@ -2112,19 +2141,19 @@ function esProcesoTerminado(alumno) {
       const tieneGrado = tieneGradoEspecificoAsignado(userObj.gradoAsignado);
       const gradoClaveUsuario = tieneGrado ? normalizarGradoClave(userObj.gradoAsignado) : '';
 
-      if (userObj.perfil === 'TUTOR_AULA' || userObj.perfil === 'TUTOR_PUERTA') {
-        if (!aulasUsuario.length && !tieneGrado) return [];
-
-        if (aulasUsuario.length > 0) {
-          const setAulas = new Set(aulasUsuario);
-          lista = lista.filter(a => setAulas.has(normalizarTextoComparacion(a.aula)));
+      if (aulasUsuario.length > 0) {
+        const setAulas = new Set(aulasUsuario);
+        const filtradosAula = lista.filter(a => setAulas.has(normalizarTextoComparacion(a.aula)));
+        if (filtradosAula.length > 0 || !tieneGrado) {
+          lista = filtradosAula;
         }
+      }
 
-        if (tieneGrado) {
-          lista = lista.filter(a => normalizarGradoClave(a.grado) === gradoClaveUsuario);
+      if (tieneGrado) {
+        const filtradosGrado = lista.filter(a => normalizarGradoClave(a.grado) === gradoClaveUsuario);
+        if (filtradosGrado.length > 0 || aulasUsuario.length === 0) {
+          lista = filtradosGrado;
         }
-
-        return lista;
       }
 
       return lista;
@@ -3127,27 +3156,12 @@ function getDefaultPermisosPorPerfil(perfil = 'TUTOR_AULA', codigoSede = '') {
                 </thead>
                 <tbody class="divide-y divide-slate-100">
                   ${perfilesSede.map(p => {
+                    const alumnosAsignadosPerf = getAlumnosDePerfil(p);
                     const alcanceTxt = p.perfil === 'TUTOR_PUERTA'
-                      ? `${p.gradoAsignado || 'Todos'} • ${p.puertaAsignada || 'Puerta'}`
+                      ? `${p.gradoAsignado || 'Todos'} • ${p.puertaAsignada || 'Puerta'} (${alumnosAsignadosPerf.length} alumno(s))`
                       : (p.perfil === 'TUTOR_AULA'
-                          ? `${p.gradoAsignado || 'Todos'} • ${(p.aulasAsignadas && p.aulasAsignadas.length) ? p.aulasAsignadas.join(', ') : 'Todas las aulas'}`
-                          : (p.nombreSede || sedeCfg.nombreSede));
-                    const permsList = Object.entries(p.permisosAcceso || {})
-                      .filter(([, v]) => !!v)
-                      .map(([k]) => k.replace(/^puede/, '').replace(/^ver/, 'Ver '));
-                    const permsTxt = permsList.length ? permsList.join(', ') : 'Básico';
-                    return `
-                      <tr>
-                        <td class="px-3 py-2.5 font-mono font-bold text-slate-900">${p.usuario}</td>
-                        <td class="px-3 py-2.5 text-slate-800">${p.nombre}</td>
-                        <td class="px-3 py-2.5">
-                          <select data-change-rol-perf="${p.codigoPerfil}" class="px-2 py-1 rounded-lg border border-slate-300 bg-white text-[11px] font-bold text-indigo-800">
-                            <option value="TUTOR_AULA" ${p.perfil === 'TUTOR_AULA' ? 'selected' : ''}>TUTOR_AULA</option>
-                            <option value="TUTOR_PUERTA" ${p.perfil === 'TUTOR_PUERTA' ? 'selected' : ''}>TUTOR_PUERTA</option>
-                            <option value="ADMINISTRADOR" ${p.perfil === 'ADMINISTRADOR' ? 'selected' : ''}>ADMINISTRADOR</option>
-                          </select>
-                        </td>
-                        <td class="px-3 py-2.5 text-slate-700">${alcanceTxt}</td>
+                          ? `${p.gradoAsignado || 'Todos'} • ${(p.aulasAsignadas && p.aulasAsignadas.length) ? p.aulasAsignadas.join(', ') : 'Todas las aulas'} (${alumnosAsignadosPerf.length} alumno(s))`
+                          : `${p.nombreSede || sedeCfg.nombreSede} (${alumnosAsignadosPerf.length} alumno(s))`);
                         <td class="px-3 py-2.5 text-[11px] text-slate-600">${permsTxt}</td>
                         <td class="px-3 py-2.5">
                           <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${p.estado === 'ACTIVO' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-700'}">${p.estado}</span>
