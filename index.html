@@ -1353,7 +1353,10 @@ async function pullStateFromCloud(forceApply = false) {
       );
 
       const aulaDefecto = getAulaPorDefectoUsuario(currentUser);
-      tutorPuertaAulaFilter = aulaDefecto;
+      tutorPuertaGradoFilter = '';
+      tutorPuertaAulaFilter = '';
+      tutorPuertaApellidoQuery = '';
+      tutorPuertaSelectedIds.clear();
 
       const tabs = getTabsForRole(acc.perfil);
       activeTab = tabs[0].id;
@@ -1587,7 +1590,7 @@ async function pullStateFromCloud(forceApply = false) {
       const aulaEnEdicion = editingAulaId ? aulasSede.find(x => x.idAula === editingAulaId) : null;
 
       container.innerHTML = `
-        <div class="space-y-6 fade-in">
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
           ${renderAdminSedeSelectorHtml()}
 
           <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
@@ -2050,24 +2053,6 @@ function esProcesoTerminado(alumno) {
     }
 
     // AQUÍ REEMPLAZAS / DEJAS UNA SOLA COPIA (Bloque B), justo antes de getAlumnosVisiblesParaUsuario:
-    function normalizarTextoComparacion(val) {
-      return String(val || '')
-        .trim()
-        .toLowerCase()
-        .replace(/[°º]/g, '°')
-        .replace(/\s+/g, ' ');
-    }
-
-    function normalizarGradoClave(val) {
-      return normalizarTextoComparacion(val)
-        .replace(/\b(1er|1ro|primer)\b/g, '1°')
-        .replace(/\b(2do|segundo)\b/g, '2°')
-        .replace(/\b(3er|3ro|tercer)\b/g, '3°')
-        .replace(/\b(4to|cuarto)\b/g, '4°')
-        .replace(/\b(5to|quinto)\b/g, '5°')
-        .replace(/\b(6to|sexto)\b/g, '6°');
-    }
-
     function normalizarTextoComparacion(val) {
       return String(val || '')
         .trim()
@@ -3155,29 +3140,34 @@ function getDefaultPermisosPorPerfil(perfil = 'TUTOR_AULA', codigoSede = '') {
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-100">
-                  ${perfilesSede.map(p => {
+                  ${perfilesSede.map(p =>  {
                     const alumnosAsignadosPerf = getAlumnosDePerfil(p);
                     const alcanceTxt = p.perfil === 'TUTOR_PUERTA'
                       ? `${p.gradoAsignado || 'Todos'} • ${p.puertaAsignada || 'Puerta'} (${alumnosAsignadosPerf.length} alumno(s))`
                       : (p.perfil === 'TUTOR_AULA'
                           ? `${p.gradoAsignado || 'Todos'} • ${(p.aulasAsignadas && p.aulasAsignadas.length) ? p.aulasAsignadas.join(', ') : 'Todas las aulas'} (${alumnosAsignadosPerf.length} alumno(s))`
                           : `${p.nombreSede || sedeCfg.nombreSede} (${alumnosAsignadosPerf.length} alumno(s))`);
+                        const permsList = Object.entries(p.permisosAcceso || {})
+                      .filter(([, v]) => !!v)
+                      .map(([k]) => k.replace(/^puede/, '').replace(/^ver/, 'Ver '));
+                    const permsTxt = permsList.length ? permsList.join(', ') : 'Básico';
+                    return `
+                      <tr>
+                        <td class="px-3 py-2.5 font-mono font-bold text-slate-900">${p.usuario}</td>
+                        <td class="px-3 py-2.5 text-slate-800">${p.nombre}</td>
+                        <td class="px-3 py-2.5">
+                          <select data-change-rol-perf="${p.codigoPerfil}" class="px-2 py-1 rounded-lg border border-slate-300 bg-white text-[11px] font-bold text-indigo-800">
+                            <option value="TUTOR_AULA" ${p.perfil === 'TUTOR_AULA' ? 'selected' : ''}>TUTOR_AULA</option>
+                            <option value="TUTOR_PUERTA" ${p.perfil === 'TUTOR_PUERTA' ? 'selected' : ''}>TUTOR_PUERTA</option>
+                            <option value="ADMINISTRADOR" ${p.perfil === 'ADMINISTRADOR' ? 'selected' : ''}>ADMINISTRADOR</option>
+                          </select>
+                        </td>
+                        <td class="px-3 py-2.5 text-slate-700">${alcanceTxt}</td>
                         <td class="px-3 py-2.5 text-[11px] text-slate-600">${permsTxt}</td>
                         <td class="px-3 py-2.5">
                           <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${p.estado === 'ACTIVO' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-700'}">${p.estado}</span>
                         </td>
                         <td class="px-3 py-2.5 text-right space-x-1.5 whitespace-nowrap">
-                          <button type="button" data-edit-perf="${p.codigoPerfil}" class="px-2.5 py-1 rounded-lg bg-blue-100 hover:bg-blue-200 text-blue-900 font-bold text-[11px]">
-                            Editar
-                          </button>
-                          <button type="button" data-toggle-perf="${p.codigoPerfil}" class="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-[11px]">
-                            ${p.estado === 'ACTIVO' ? 'Desactivar' : 'Activar'}
-                          </button>
-                          <button type="button" data-del-perf="${p.codigoPerfil}" class="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold text-[11px]">
-                            Eliminar
-                          </button>
-                        </td>
-                      </tr>
                     `;
                   }).join('')}
                 </tbody>
