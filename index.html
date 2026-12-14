@@ -2110,7 +2110,9 @@ function esProcesoTerminado(alumno) {
 
 function getAlumnosVisiblesParaUsuario(userObj) {
       if (!userObj) return [];
-      syncCurrentUserFromState();
+      if (typeof syncCurrentUserFromState === 'function') {
+        syncCurrentUserFromState();
+      }
 
       const alumnosAll = Array.isArray(appState.tbl_alumnos) ? appState.tbl_alumnos : [];
       if (userObj.perfil === 'ADMINISTRADOR' && (!userObj.codigoSede || userObj.codigoSede === 'TODAS')) {
@@ -2118,15 +2120,10 @@ function getAlumnosVisiblesParaUsuario(userObj) {
       }
 
       const sedeUsuario = normalizarTextoComparacion(userObj.codigoSede);
-      const alumnosSede = alumnosAll.filter(
+      let lista = alumnosAll.filter(
         a => normalizarTextoComparacion(a.codigoSede) === sedeUsuario
       );
 
-      if (userObj.perfil === 'TUTOR_PUERTA') {
-        return alumnosSede;
-      }
-
-      let lista = alumnosSede.slice();
       const aulasUsuario = Array.isArray(userObj.aulasAsignadas)
         ? userObj.aulasAsignadas.map(x => normalizarTextoComparacion(x)).filter(Boolean)
         : [];
@@ -2135,16 +2132,14 @@ function getAlumnosVisiblesParaUsuario(userObj) {
 
       if (aulasUsuario.length > 0) {
         const setAulas = new Set(aulasUsuario);
-        const porAula = lista.filter(a => setAulas.has(normalizarTextoComparacion(a.aula)));
-        if (porAula.length > 0) lista = porAula;
+        lista = lista.filter(a => setAulas.has(normalizarTextoComparacion(a.aula)));
       }
 
       if (tieneGrado) {
-        const porGrado = lista.filter(a => normalizarGradoClave(a.grado) === gradoClaveUsuario);
-        if (porGrado.length > 0) lista = porGrado;
+        lista = lista.filter(a => normalizarGradoClave(a.grado) === gradoClaveUsuario);
       }
 
-      return lista.length > 0 ? lista : alumnosSede;
+      return lista;
     }
 
     function renderTutorGateFlow(container) {
@@ -2153,16 +2148,29 @@ function getAlumnosVisiblesParaUsuario(userObj) {
       const aulasSede = getAulasPermanentesDeSede(sedeCode);
 
       const alumnosSede = getAlumnosVisiblesParaUsuario(currentUser);
+      const sedeCode = currentUser.codigoSede;
+      const sedeCfg = getSedeConfig(sedeCode);
+      const aulasSede = getAulasPermanentesDeSede(sedeCode);
 
       const gradosAulaDisponibles = Array.from(new Set([
-        ...(sedeCfg.grados || []),
-        ...alumnosSede.map(a => a.grado).filter(Boolean)
+        ...alumnosSede.map(a => a.grado).filter(Boolean),
+        ...(tutorAulaGradoFilter ? [tutorAulaGradoFilter] : [])
       ]));
 
+      const alumnosParaAulas = tutorAulaGradoFilter
+        ? alumnosSede.filter(a => normalizarGradoClave(a.grado) === normalizarGradoClave(tutorAulaGradoFilter))
+        : alumnosSede;
+
       const aulasAulaDisponibles = Array.from(new Set([
-        ...getAulasPermanentesDeSede(sedeCode).map(au => au.nombreAula).filter(Boolean),
-        ...alumnosSede.map(a => a.aula).filter(Boolean)
+        ...alumnosParaAulas.map(a => a.aula).filter(Boolean),
+        ...aulasSede
+          .filter(au => alumnosParaAulas.some(al => normalizarTextoComparacion(al.aula) === normalizarTextoComparacion(au.nombreAula)))
+          .map(au => au.nombreAula)
       ]));
+
+      if (tutorAulaAulaFilter && !aulasAulaDisponibles.some(au => normalizarTextoComparacion(au) === normalizarTextoComparacion(tutorAulaAulaFilter))) {
+        tutorAulaAulaFilter = '';
+      }
 
       const alumnosFiltradosAula = alumnosSede.filter(a => {
         if (tutorAulaGradoFilter && normalizarGradoClave(a.grado) !== normalizarGradoClave(tutorAulaGradoFilter)) return false;
@@ -2334,6 +2342,7 @@ const aulasDisponibles = (currentUser.perfil !== 'ADMINISTRADOR' && aulasAsignad
       if (filtroGradoSel) {
         filtroGradoSel.addEventListener('change', e => {
           tutorPuertaGradoFilter = e.target.value;
+          tutorPuertaAulaFilter = '';
           renderCurrentTab();
         });
       }
@@ -2510,13 +2519,6 @@ const aulasDisponibles = (currentUser.perfil !== 'ADMINISTRADOR' && aulasAsignad
     }
 
 
-
-
-
-
-
-
-
     function renderTutorAulaModule(container) {
       syncCurrentUserFromState();
       const progTutorActual = (appState.tbl_programaciones_tutor || []).filter(
@@ -2669,6 +2671,7 @@ const aulasDisponibles = (currentUser.perfil !== 'ADMINISTRADOR' && aulasAsignad
       if (selGradoAula) {
         selGradoAula.addEventListener('change', e => {
           tutorAulaGradoFilter = e.target.value;
+          tutorAulaAulaFilter = '';
           renderCurrentTab();
         });
       }
