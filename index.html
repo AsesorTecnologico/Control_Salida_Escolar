@@ -910,6 +910,7 @@ function dispararAvisoAlertaAlternativo(cantidadAlertas) {
 
         updateHeaderBadges();
         if (currentUser) {
+          renderTabs(getTabsForRole(currentUser.perfil));
           syncContinuousAlarmLoop();
           const isEditingText = (typeof isTypingInFormField === 'function')
             ? isTypingInFormField()
@@ -1252,61 +1253,38 @@ async function pullStateFromCloud(forceApply = false) {
       const ep = endpoints.find(x => x.type === 'apps_script') || endpoints[0];
       if (!ep) return;
 
-      pendingCloudAction = {
-        name: actionName || pendingCloudAction.name || 'SYNC_STATE',
-        extra: Object.assign({}, pendingCloudAction.extra, extraPayload || {})
-      };
+      const bodyData = JSON.stringify(Object.assign({
+        action: actionName || 'SYNC_STATE',
+        state: st,
+        _updatedAt: st._updatedAt
+      }, extraPayload || {}));
 
-      clearTimeout(pushDebounceTimer);
-      pushDebounceTimer = setTimeout(() => {
-        const payloadStr = JSON.stringify(st);
-        const act = pendingCloudAction.name;
-        const ext = pendingCloudAction.extra;
-        pendingCloudAction = { name: 'SYNC_STATE', extra: {} };
-
-        const bodyData = ep.type === 'apps_script'
-          ? JSON.stringify(Object.assign({
-              action: act,
-              state: st,
-              _updatedAt: st._updatedAt
-            }, ext))
-          : payloadStr;
-
-        fetch(ep.pushUrl, {
-          method: ep.method || 'POST',
-          redirect: 'follow',
-          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: bodyData
+      fetch(ep.pushUrl, {
+        method: 'POST',
+        redirect: 'follow',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: bodyData
+      })
+        .then(async resp => {
+          const txt = await resp.text();
+          if (!txt || txt.trim().startsWith('<')) return;
+          const parsed = JSON.parse(txt);
+          if (parsed && parsed._updatedAt) {
+            st._updatedAt = Math.max(Number(st._updatedAt || 0), Number(parsed._updatedAt || 0));
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(st));
+          }
+          lastPushedSerialized = JSON.stringify(st);
+          lastSyncedAt = getNowHHMM();
+          syncStatusText = `Guardado en hoja (${lastSyncedAt})`;
         })
-          .then(async resp => {
-            if (!resp.ok) throw new Error('HTTP ' + resp.status);
-            const txt = await resp.text();
-            if (!txt || txt.trim().startsWith('<')) {
-              throw new Error('Respuesta HTML desde Apps Script');
-            }
-            const parsed = JSON.parse(txt);
-            if (parsed && parsed.ok === false) {
-              throw new Error(parsed.error || 'Error al guardar en hoja');
-            }
-            if (parsed && parsed._updatedAt) {
-              st._updatedAt = Math.max(Number(st._updatedAt || 0), Number(parsed._updatedAt || 0));
-              try {
-                localStorage.setItem(STORAGE_KEY, JSON.stringify(st));
-              } catch (_) {}
-            }
-            lastPushedSerialized = JSON.stringify(st);
-            lastSyncedAt = getNowHHMM();
-            syncStatusText = `Guardado en hoja (${lastSyncedAt})`;
-          })
-          .catch(() => {
-            fetch(ep.pushUrl, {
-              method: 'POST',
-              mode: 'no-cors',
-              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-              body: bodyData
-            }).catch(() => {});
-          });
-      }, 25);
+        .catch(() => {
+          fetch(ep.pushUrl, {
+            method: 'POST',
+            mode: 'no-cors',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: bodyData
+          }).catch(() => {});
+        });
     }
 
     function startCloudSyncLoop() {
@@ -1459,6 +1437,11 @@ async function pullStateFromCloud(forceApply = false) {
       updateHeaderBadges();
       const container = document.getElementById('mainContent');
       if (!currentUser) return;
+
+  if (activeTab === 'perfilesProgramaciones' && puedeGestionarPerfilesYProg(currentUser)) {
+        stopContinuousAlarmLoop();
+        return renderPerfilesYProgramacionesAdmin(container);
+      }
 
       if (currentUser.perfil === 'TUTOR_PUERTA') {
         activeTab = 'tutorFlow';
@@ -2111,41 +2094,49 @@ function esProcesoTerminado(alumno) {
 
 
     function obtenerListaAlumnosPorPermisos(userObj, stateObj = appState) {
-  if (!userObj || !stateObj || !Array.isArray(stateObj.tbl_alumnos)) return [];
+      if (!userObj || !stateObj || !Array.isArray(stateObj.tbl_alumnos)) return [];
 
-  const alumnosAll = stateObj.tbl_alumnos;
-  const perms = Object.assign(
-    {},
-    getDefaultPermisosPorPerfil(userObj.perfil, userObj.codigoSede),
-    userObj.permisosAcceso || {}
-  );
-
-  const verTodas =
-    userObj.perfil === 'ADMINISTRADOR' &&
-    (perms.verTodasLasSedes || !userObj.codigoSede || userObj.codigoSede === 'TODAS');
-
-  let lista = verTodas
-    ? alumnosAll.slice()
-    : alumnosAll.filter(
-        a => normalizarTextoComparacion(a.codigoSede) === normalizarTextoComparacion(userObj.codigoSede)
+      const alumnosAll = stateObj.tbl_alumnos;
+      const perms = Object.assign(
+        {},
+        getDefaultPermisosPorPerfil(userObj.perfil, userObj.codigoSede),
+        userObj.permisosAcceso || {}
       );
 
-  const aulasUsuario = Array.isArray(userObj.aulasAsignadas)
-    ? userObj.aulasAsignadas.map(x => normalizarTextoComparacion(x)).filter(Boolean)
-    : [];
+      const verTodas =
+        userObj.perfil === 'ADMINISTRADOR' &&
+        (perms.verTodasLasSedes || !userObj.codigoSede || userObj.codigoSede === 'TODAS');
 
-  if (aulasUsuario.length > 0) {
-    const setAulas = new Set(aulasUsuario);
-    lista = lista.filter(a => setAulas.has(normalizarTextoComparacion(a.aula)));
-  }
+      let lista = verTodas
+        ? alumnosAll.slice()
+        : alumnosAll.filter(
+            a => normalizarTextoComparacion(a.codigoSede) === normalizarTextoComparacion(userObj.codigoSede)
+          );
 
-  if (tieneGradoEspecificoAsignado(userObj.gradoAsignado)) {
-    const gradoClave = normalizarGradoClave(userObj.gradoAsignado);
-    lista = lista.filter(a => normalizarGradoClave(a.grado) === gradoClave);
-  }
+      // Si el tutor tiene programaciones registradas en esta sede, incluir también esas aulas
+      const progsTutor = (Array.isArray(stateObj.tbl_programaciones_tutor) ? stateObj.tbl_programaciones_tutor : [])
+        .filter(pr =>
+          normalizarTextoComparacion(pr.codigoSede) === normalizarTextoComparacion(userObj.codigoSede) &&
+          normalizarTextoComparacion(pr.usuarioTutor) === normalizarTextoComparacion(userObj.usuario)
+        )
+        .map(pr => normalizarTextoComparacion(pr.aula))
+        .filter(Boolean);
 
-  return lista;
-}
+      const aulasUsuario = Array.from(new Set([
+        ...(Array.isArray(userObj.aulasAsignadas) ? userObj.aulasAsignadas.map(x => normalizarTextoComparacion(x)).filter(Boolean) : []),
+        ...progsTutor
+      ]));
+
+      if (aulasUsuario.length > 0) {
+        const setAulas = new Set(aulasUsuario);
+        lista = lista.filter(a => setAulas.has(normalizarTextoComparacion(a.aula)));
+      } else if (tieneGradoEspecificoAsignado(userObj.gradoAsignado)) {
+        const gradoClave = normalizarGradoClave(userObj.gradoAsignado);
+        lista = lista.filter(a => normalizarGradoClave(a.grado) === gradoClave);
+      }
+
+      return lista;
+    }
 
 function getAlumnosVisiblesParaUsuario(userObj) {
   if (!userObj) return [];
