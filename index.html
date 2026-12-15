@@ -529,21 +529,25 @@ function dispararAvisoAlertaAlternativo(cantidadAlertas) {
 
     function migrarListaAlumnosParaSiguienteDia(stateObj, nuevaFecha) {
       const targetDate = nuevaFecha || getNextDayISO(stateObj.fechaOperativa);
-      stateObj.tbl_alumnos = stateObj.tbl_alumnos.map(a => ({
-        codigoAlumno: a.codigoAlumno,
-        codigoSede: a.codigoSede,
-        nombreSede: a.nombreSede,
-        nombreAlumno: a.nombreAlumno,
-        grado: a.grado,
-        aula: a.aula,
-        asistencia: ASISTENCIA.PRESENTE,
-        etapaFlujo: FLOW_STEP.PENDIENTE,
-        horaNotifAula: '—',
-        horaConfirmAula: '—',
-        horaFinProceso: '—',
-        alarmaActiva: false,
-        fechaDia: targetDate
-      }));
+      stateObj.tbl_alumnos = stateObj.tbl_alumnos.map(a => {
+        const baseAlumno = {
+          codigoAlumno: a.codigoAlumno,
+          codigoSede: a.codigoSede,
+          nombreSede: a.nombreSede,
+          nombreAlumno: a.nombreAlumno,
+          grado: a.grado,
+          aula: a.aula,
+          asistencia: ASISTENCIA.PRESENTE,
+          etapaFlujo: FLOW_STEP.PENDIENTE,
+          horaNotifAula: '—',
+          horaConfirmAula: '—',
+          horaFinProceso: '—',
+          alarmaActiva: false,
+          fechaDia: targetDate
+        };
+        const tutores = resolverTutoresDeAlumno(baseAlumno, stateObj);
+        return Object.assign(baseAlumno, tutores);
+      });
       stateObj.tbl_notificaciones_aula = [];
       stateObj.tbl_salidas_estudiantes = [];
       stateObj.fechaOperativa = targetDate;
@@ -729,6 +733,7 @@ function dispararAvisoAlertaAlternativo(cantidadAlertas) {
         st.tbl_programaciones_tutor = [];
       }
       deduplicarAulasEnEstado(st);
+      sincronizarAsociacionAlumnosTutores(st);
       return st;
     }
 
@@ -1594,6 +1599,7 @@ async function pullStateFromCloud(forceApply = false) {
             agregados++;
           });
 
+          sincronizarAsociacionAlumnosTutores(appState);
           saveState();
           syncTableEvent('IMPORT_EXCEL_ALUMNOS', { codigoSede: sedeCode, agregados, fechaDia: appState.fechaOperativa });
           renderCurrentTab();
@@ -1907,6 +1913,7 @@ async function pullStateFromCloud(forceApply = false) {
         };
 
         appState.tbl_alumnos.push(nuevoAlumno);
+        sincronizarAsociacionAlumnosTutores(appState);
         saveState();
         syncTableEvent('ADD_ALUMNO_SEDE', { alumno: nuevoAlumno });
         renderCurrentTab();
@@ -2151,6 +2158,66 @@ function getAlumnosDePerfil(perfObj) {
   return obtenerListaAlumnosPorPermisos(perfObj, appState);
 }
 
+
+function resolverTutoresDeAlumno(alumno, stateObj = appState) {
+      if (!alumno || !stateObj) return { usuarioTutorAula: '', nombreTutorAula: 'Sin tutor asignado', usuarioTutorPuerta: '', nombreTutorPuerta: '' };
+      const perfiles = Array.isArray(stateObj.accessProfiles) ? stateObj.accessProfiles : [];
+      const progList = Array.isArray(stateObj.tbl_programaciones_tutor) ? stateObj.tbl_programaciones_tutor : [];
+
+      const sedeAl = normalizarTextoComparacion(alumno.codigoSede);
+      const aulaAl = normalizarTextoComparacion(alumno.aula);
+      const gradoAl = normalizarGradoClave(alumno.grado);
+
+      // 1. Buscar primero en programaciones activas de la sede y aula
+      const progMatch = progList.find(pr =>
+        normalizarTextoComparacion(pr.codigoSede) === sedeAl &&
+        normalizarTextoComparacion(pr.aula) === aulaAl
+      );
+
+      // 2. Buscar en perfiles TUTOR_AULA por sede + aula (y grado si está especificado)
+      const tutorAula = perfiles.find(p => {
+        if (p.estado !== 'ACTIVO' || p.perfil !== 'TUTOR_AULA') return false;
+        if (normalizarTextoComparacion(p.codigoSede) !== sedeAl) return false;
+        if (progMatch && normalizarTextoComparacion(p.usuario) === normalizarTextoComparacion(progMatch.usuarioTutor)) return true;
+
+        const aulasPerf = Array.isArray(p.aulasAsignadas) ? p.aulasAsignadas.map(normalizarTextoComparacion) : [];
+        const coincideAula = aulasPerf.length > 0 && aulasPerf.includes(aulaAl);
+        const coincideGrado = tieneGradoEspecificoAsignado(p.gradoAsignado)
+          ? normalizarGradoClave(p.gradoAsignado) === gradoAl
+          : true;
+
+        return coincideAula && coincideGrado;
+      });
+
+      // 3. Buscar TUTOR_PUERTA asignado a la sede/grado
+      const tutorPuerta = perfiles.find(p => {
+        if (p.estado !== 'ACTIVO' || p.perfil !== 'TUTOR_PUERTA') return false;
+        if (normalizarTextoComparacion(p.codigoSede) !== sedeAl) return false;
+        return tieneGradoEspecificoAsignado(p.gradoAsignado)
+          ? normalizarGradoClave(p.gradoAsignado) === gradoAl
+          : true;
+      });
+
+      return {
+        usuarioTutorAula: tutorAula ? tutorAula.usuario : (progMatch ? progMatch.usuarioTutor : ''),
+        nombreTutorAula: tutorAula ? tutorAula.nombre : (progMatch ? progMatch.nombreTutor : 'Sin tutor asignado'),
+        usuarioTutorPuerta: tutorPuerta ? tutorPuerta.usuario : '',
+        nombreTutorPuerta: tutorPuerta ? tutorPuerta.nombre : ''
+      };
+    }
+
+    function sincronizarAsociacionAlumnosTutores(stateObj = appState) {
+      if (!stateObj || !Array.isArray(stateObj.tbl_alumnos)) return;
+      stateObj.tbl_alumnos = stateObj.tbl_alumnos.map(al => {
+        const tutores = resolverTutoresDeAlumno(al, stateObj);
+        return Object.assign({}, al, {
+          usuarioTutorAula: tutores.usuarioTutorAula,
+          nombreTutorAula: tutores.nombreTutorAula,
+          usuarioTutorPuerta: tutores.usuarioTutorPuerta,
+          nombreTutorPuerta: tutores.nombreTutorPuerta
+        });
+      });
+    }
 
      function renderTutorGateFlow(container) {
       const sedeCode = currentUser.codigoSede;
@@ -3754,6 +3821,7 @@ function getDefaultPermisosPorPerfil(perfil = 'TUTOR_AULA', codigoSede = '') {
           editingPerfilCode = null;
           syncModoFormularioPerfil(null);
 
+          sincronizarAsociacionAlumnosTutores(appState);
           saveState(appState, 'UPSERT_PERFIL_SEDE_AULA', { perfil: perfilGuardado });
           lastPushedSerialized = JSON.stringify(appState);
           renderCurrentTab();
@@ -3866,6 +3934,7 @@ function getDefaultPermisosPorPerfil(perfil = 'TUTOR_AULA', codigoSede = '') {
           };
 
           appState.tbl_programaciones_tutor.unshift(prog);
+          sincronizarAsociacionAlumnosTutores(appState);
           lastPushedSerialized = JSON.stringify(appState);
           saveState(appState, 'ADD_PROGRAMACION_TUTOR', { programacion: prog });
           renderCurrentTab();
@@ -3879,6 +3948,7 @@ function getDefaultPermisosPorPerfil(perfil = 'TUTOR_AULA', codigoSede = '') {
           if (idx === -1) return;
           const elim = appState.tbl_programaciones_tutor[idx];
           appState.tbl_programaciones_tutor.splice(idx, 1);
+          sincronizarAsociacionAlumnosTutores(appState);
           lastPushedSerialized = JSON.stringify(appState);
           saveState(appState, 'DELETE_PROGRAMACION_TUTOR', { idProgramacion: elim.idProgramacion });
           renderCurrentTab();
