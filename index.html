@@ -1026,9 +1026,13 @@ function dispararAvisoAlertaAlternativo(cantidadAlertas) {
     let editingAulaId = null;
     let tutorAulaGradoFilter = '';
     let tutorAulaAulaFilter = '';
+    let tutorPuertaSearchFilter = '';
+    let tutorAulaGradoFilter = '';
     let tutorPuertaApellidoQuery = '';
     let tutorPuertaGradoFilter = '';
     let tutorPuertaAulaFilter = '';
+
+
     let tutorPuertaSelectedIds = new Set();
 
     function getActiveSedeCode() {
@@ -2210,12 +2214,57 @@ function resolverTutoresDeAlumno(alumno, stateObj = appState) {
       });
     }
 
+    function filtrarListaAlumnosUI(listaBase, gradoFiltro, aulaFiltro, textoBusqueda = '') {
+      const gClave = gradoFiltro ? normalizarGradoClave(gradoFiltro) : '';
+      const aClave = aulaFiltro ? normalizarTextoComparacion(aulaFiltro) : '';
+      const qClave = textoBusqueda ? normalizarTextoComparacion(textoBusqueda) : '';
+
+      return listaBase.filter(a => {
+        if (gClave && normalizarGradoClave(a.grado) !== gClave) return false;
+        if (aClave && normalizarTextoComparacion(a.aula) !== aClave) return false;
+        if (qClave) {
+          const matchNombre = normalizarTextoComparacion(a.nombreAlumno).includes(qClave);
+          const matchCodigo = normalizarTextoComparacion(a.codigoAlumno).includes(qClave);
+          if (!matchNombre && !matchCodigo) return false;
+        }
+        return true;
+      });
+    }
+
      function renderTutorGateFlow(container) {
       const sedeCode = currentUser.codigoSede;
       const sedeCfg = getSedeConfig(sedeCode);
       const aulasSede = getAulasPermanentesDeSede(sedeCode);
 
       const alumnosSede = getAlumnosVisiblesParaUsuario(currentUser);
+
+
+      // Opciones dinámicas de Grado
+      const gradosPuertaDisponibles = Array.from(new Set(
+        alumnosSede.map(a => (a.grado || '').trim()).filter(Boolean)
+      ));
+
+      // Opciones dinámicas de Aula según el Grado seleccionado
+      const alumnosParaAulasPuerta = tutorPuertaGradoFilter
+        ? alumnosSede.filter(a => normalizarGradoClave(a.grado) === normalizarGradoClave(tutorPuertaGradoFilter))
+        : alumnosSede;
+
+      const aulasPuertaDisponibles = Array.from(new Set(
+        alumnosParaAulasPuerta.map(a => (a.aula || '').trim()).filter(Boolean)
+      ));
+
+      // Si el aula seleccionada no pertenece al nuevo grado, resetearla
+      if (tutorPuertaAulaFilter && !aulasPuertaDisponibles.some(au => normalizarTextoComparacion(au) === normalizarTextoComparacion(tutorPuertaAulaFilter))) {
+        tutorPuertaAulaFilter = '';
+      }
+
+      // Lista final que DEBES usar en las tarjetas y en el <tbody> de la tabla
+      const alumnosFiltradosPuerta = filtrarListaAlumnosUI(
+        alumnosSede,
+        tutorPuertaGradoFilter,
+        tutorPuertaAulaFilter,
+        tutorPuertaSearchFilter
+      );
       
 
       const gradosAulaDisponibles = Array.from(new Set([
@@ -2280,11 +2329,62 @@ const aulasDisponibles = (currentUser.perfil !== 'ADMINISTRADOR' && aulasAsignad
         if (!validIds.has(id)) tutorPuertaSelectedIds.delete(id);
       });
 
+
+      const selGradoPuerta = container.querySelector('#filterPuertaGrado');
+      const selAulaPuerta = container.querySelector('#filterPuertaAula');
+      const inpSearchPuerta = container.querySelector('#filterPuertaSearch');
+      const btnLimpiarPuerta = container.querySelector('#btnLimpiarFiltrosPuerta');
+
+      if (selGradoPuerta) {
+        selGradoPuerta.value = tutorPuertaGradoFilter;
+        selGradoPuerta.addEventListener('change', (e) => {
+          tutorPuertaGradoFilter = e.target.value;
+          tutorPuertaAulaFilter = ''; // Reinicia aula al cambiar de grado
+          renderTutorGateFlow(container);
+        });
+      }
+
+      if (selAulaPuerta) {
+        selAulaPuerta.value = tutorPuertaAulaFilter;
+        selAulaPuerta.addEventListener('change', (e) => {
+          tutorPuertaAulaFilter = e.target.value;
+          renderTutorGateFlow(container);
+        });
+      }
+
+      if (inpSearchPuerta) {
+        inpSearchPuerta.value = tutorPuertaSearchFilter;
+        inpSearchPuerta.addEventListener('input', (e) => {
+          const pos = e.target.selectionStart;
+          tutorPuertaSearchFilter = e.target.value;
+          renderTutorGateFlow(container);
+          const nuevoInp = container.querySelector('#filterPuertaSearch');
+          if (nuevoInp) {
+            nuevoInp.focus();
+            nuevoInp.setSelectionRange(pos, pos);
+          }
+        });
+      }
+
+      if (btnLimpiarPuerta) {
+        btnLimpiarPuerta.addEventListener('click', () => {
+          tutorPuertaGradoFilter = '';
+          tutorPuertaAulaFilter = '';
+          tutorPuertaSearchFilter = '';
+          renderTutorGateFlow(container);
+        });
+      }
+      
+
+
       const elegiblesFiltrados = alumnosFiltrados.filter(a => a.asistencia !== ASISTENCIA.FALTA);
       const todosFiltradosMarcados = elegiblesFiltrados.length > 0 &&
         elegiblesFiltrados.every(a => tutorPuertaSelectedIds.has(a.codigoAlumno));
 
       const hayFiltrosActivos = !!(tutorPuertaApellidoQuery || tutorPuertaGradoFilter || tutorPuertaAulaFilter);
+
+
+
 
       container.innerHTML = `
         <div class="space-y-6 fade-in">
@@ -2403,6 +2503,53 @@ const aulasDisponibles = (currentUser.perfil !== 'ADMINISTRADOR' && aulasAsignad
           </div>
         </div>
       `;
+
+      const selGradoPuerta = container.querySelector('#filterPuertaGrado');
+      const selAulaPuerta = container.querySelector('#filterPuertaAula');
+      const inpSearchPuerta = container.querySelector('#filterPuertaSearch');
+      const btnLimpiarPuerta = container.querySelector('#btnLimpiarFiltrosPuerta');
+
+      if (selGradoPuerta) {
+        selGradoPuerta.value = tutorPuertaGradoFilter;
+        selGradoPuerta.addEventListener('change', (e) => {
+          tutorPuertaGradoFilter = e.target.value;
+          tutorPuertaAulaFilter = ''; // Reinicia aula al cambiar de grado
+          renderTutorGateFlow(container);
+        });
+      }
+
+      if (selAulaPuerta) {
+        selAulaPuerta.value = tutorPuertaAulaFilter;
+        selAulaPuerta.addEventListener('change', (e) => {
+          tutorPuertaAulaFilter = e.target.value;
+          renderTutorGateFlow(container);
+        });
+      }
+
+      if (inpSearchPuerta) {
+        inpSearchPuerta.value = tutorPuertaSearchFilter;
+        inpSearchPuerta.addEventListener('input', (e) => {
+          const pos = e.target.selectionStart;
+          tutorPuertaSearchFilter = e.target.value;
+          renderTutorGateFlow(container);
+          const nuevoInp = container.querySelector('#filterPuertaSearch');
+          if (nuevoInp) {
+            nuevoInp.focus();
+            nuevoInp.setSelectionRange(pos, pos);
+          }
+        });
+      }
+
+      if (btnLimpiarPuerta) {
+        btnLimpiarPuerta.addEventListener('click', () => {
+          tutorPuertaGradoFilter = '';
+          tutorPuertaAulaFilter = '';
+          tutorPuertaSearchFilter = '';
+          renderTutorGateFlow(container);
+        });
+      }
+
+
 
       const filtroGradoSel = document.getElementById('selFiltroGradoPuerta');
       if (filtroGradoSel) {
@@ -2596,31 +2743,28 @@ const aulasDisponibles = (currentUser.perfil !== 'ADMINISTRADOR' && aulasAsignad
       const sedeCfg = getSedeConfig(sedeCode);
       const aulasSede = getAulasPermanentesDeSede(sedeCode);
 
-      const gradosAulaDisponibles = Array.from(new Set([
-        ...alumnosSede.map(a => a.grado).filter(Boolean),
-        ...(tutorAulaGradoFilter ? [tutorAulaGradoFilter] : [])
-      ]));
+      const gradosAulaDisponibles = Array.from(new Set(
+        alumnosSede.map(a => (a.grado || '').trim()).filter(Boolean)
+      ));
 
       const alumnosParaAulas = tutorAulaGradoFilter
         ? alumnosSede.filter(a => normalizarGradoClave(a.grado) === normalizarGradoClave(tutorAulaGradoFilter))
         : alumnosSede;
 
-      const aulasAulaDisponibles = Array.from(new Set([
-        ...alumnosParaAulas.map(a => a.aula).filter(Boolean),
-        ...aulasSede
-          .filter(au => alumnosParaAulas.some(al => normalizarTextoComparacion(al.aula) === normalizarTextoComparacion(au.nombreAula)))
-          .map(au => au.nombreAula)
-      ]));
+      const aulasAulaDisponibles = Array.from(new Set(
+        alumnosParaAulas.map(a => (a.aula || '').trim()).filter(Boolean)
+      ));
 
       if (tutorAulaAulaFilter && !aulasAulaDisponibles.some(au => normalizarTextoComparacion(au) === normalizarTextoComparacion(tutorAulaAulaFilter))) {
         tutorAulaAulaFilter = '';
       }
 
-      const alumnosFiltradosAula = alumnosSede.filter(a => {
-        if (tutorAulaGradoFilter && normalizarGradoClave(a.grado) !== normalizarGradoClave(tutorAulaGradoFilter)) return false;
-        if (tutorAulaAulaFilter && normalizarTextoComparacion(a.aula) !== normalizarTextoComparacion(tutorAulaAulaFilter)) return false;
-        return true;
-      });
+      const alumnosFiltradosAula = filtrarListaAlumnosUI(
+        alumnosSede,
+        tutorAulaGradoFilter,
+        tutorAulaAulaFilter,
+        tutorAulaSearchFilter
+      );
 
       const alumnosConAlarma = alumnosFiltradosAula.filter(
         a => (a.alarmaActiva || a.etapaFlujo === FLOW_STEP.NOTIFICADO_AULA) && a.asistencia === ASISTENCIA.PRESENTE
@@ -2751,6 +2895,54 @@ const aulasDisponibles = (currentUser.perfil !== 'ADMINISTRADOR' && aulasAsignad
           </div>
         </div>
       `;
+
+
+      // <--- 3. AQUÍ VA EL BLOQUE QUE PREGUNTASTE --->
+      const selGradoAula = container.querySelector('#filterAulaGrado');
+      const selAulaAula = container.querySelector('#filterAulaAula');
+      const inpSearchAula = container.querySelector('#filterAulaSearch');
+      const btnLimpiarAula = container.querySelector('#btnLimpiarFiltrosAula');
+
+      if (selGradoAula) {
+        selGradoAula.value = tutorAulaGradoFilter;
+        selGradoAula.addEventListener('change', (e) => {
+          tutorAulaGradoFilter = e.target.value;
+          tutorAulaAulaFilter = '';
+          renderTutorAulaModule(container);
+        });
+      }
+
+      if (selAulaAula) {
+        selAulaAula.value = tutorAulaAulaFilter;
+        selAulaAula.addEventListener('change', (e) => {
+          tutorAulaAulaFilter = e.target.value;
+          renderTutorAulaModule(container);
+        });
+      }
+
+      if (inpSearchAula) {
+        inpSearchAula.value = tutorAulaSearchFilter;
+        inpSearchAula.addEventListener('input', (e) => {
+          const pos = e.target.selectionStart;
+          tutorAulaSearchFilter = e.target.value;
+          renderTutorAulaModule(container);
+          const nuevoInp = container.querySelector('#filterAulaSearch');
+          if (nuevoInp) {
+            nuevoInp.focus();
+            nuevoInp.setSelectionRange(pos, pos);
+          }
+        });
+      }
+
+      if (btnLimpiarAula) {
+        btnLimpiarAula.addEventListener('click', () => {
+          tutorAulaGradoFilter = '';
+          tutorAulaAulaFilter = '';
+          tutorAulaSearchFilter = '';
+          renderTutorAulaModule(container);
+        });
+      }
+
 
       const todosBtn = document.getElementById('indicarTodosPuertaBtn');
       if (todosBtn) {
