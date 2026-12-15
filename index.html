@@ -213,6 +213,18 @@
 
     startCloudSyncLoop();
 
+
+    function startCloudSyncLoop() {
+      if (remoteSyncTimer) clearInterval(remoteSyncTimer);
+      if (typeof pullStateFromCloud === 'function') {
+        pullStateFromCloud(false).catch(() => {});
+        remoteSyncTimer = setInterval(() => {
+          if (document.visibilityState === 'hidden') return;
+          pullStateFromCloud(false).catch(() => {});
+        }, 1500);
+      }
+    }
+
     (function populateLoginSedeSelect() {
       const sel = document.getElementById('loginSede');
       sel.innerHTML =
