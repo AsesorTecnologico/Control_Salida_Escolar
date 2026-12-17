@@ -166,9 +166,14 @@
 
     const SEDE_MAP = Object.fromEntries(SEDES_Y_GRADOS.map(s => [s.codigoSede, s]));
 
-    function getSedeConfig(code) {
-      return SEDE_MAP[code] || SEDES_Y_GRADOS[0];
-    }
+    function normalizarSedeCode(val) {
+  return String(val || '').trim().toUpperCase();
+}
+
+function getSedeConfig(code) {
+  const norm = normalizarSedeCode(code);
+  return SEDE_MAP[norm] || SEDES_Y_GRADOS[0];
+}
 
     function buildAccessProfilesForSedes() {
       const profiles = [
@@ -714,6 +719,27 @@
       }
       deduplicarAulasEnEstado(st);
       sincronizarAsociacionAlumnosTutores(st);
+
+
+      if (Array.isArray(st.tbl_alumnos)) {
+    st.tbl_alumnos.forEach(a => {
+      a.codigoSede = normalizarSedeCode(a.codigoSede);
+    });
+  }
+  if (Array.isArray(st.tbl_aulas_permanentes)) {
+    st.tbl_aulas_permanentes.forEach(au => {
+      au.codigoSede = normalizarSedeCode(au.codigoSede);
+    });
+  }
+  if (Array.isArray(st.tbl_programaciones_tutor)) {
+    st.tbl_programaciones_tutor.forEach(pr => {
+      pr.codigoSede = normalizarSedeCode(pr.codigoSede);
+    });
+  }
+
+
+
+
       return st;
     }
 
@@ -1012,13 +1038,20 @@
     let tutorPuertaSelectedIds = new Set();
 
     function getActiveSedeCode() {
-      if (!currentUser) return SEDES_Y_GRADOS[0].codigoSede;
-      return currentUser.perfil === 'ADMINISTRADOR' ? selectedSedeForAdmin : currentUser.codigoSede;
-    }
+  if (!currentUser) return SEDES_Y_GRADOS[0].codigoSede;
+  if (currentUser.perfil === 'ADMINISTRADOR') {
+    const code = normalizarSedeCode(selectedSedeForAdmin);
+    return (code && SEDE_MAP[code]) ? code : SEDES_Y_GRADOS[0].codigoSede;
+  }
+  return normalizarSedeCode(currentUser.codigoSede);
+}
 
     function getAulasPermanentesDeSede(sedeCode) {
-      return appState.tbl_aulas_permanentes.filter(a => a.codigoSede === sedeCode);
-    }
+  const target = normalizarSedeCode(sedeCode);
+  return (appState.tbl_aulas_permanentes || []).filter(
+    a => normalizarSedeCode(a.codigoSede) === target
+  );
+}
 
     function normalizarClaveAulaGrupo(codigoSede, nombreAula, grado = '') {
       const s = String(codigoSede || '').trim().toUpperCase();
@@ -1451,29 +1484,38 @@
     }
 
     function renderAdminSedeSelectorHtml() {
-      if (currentUser.perfil !== 'ADMINISTRADOR') return '';
-      return `
-        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <span class="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">Selección Individual de Sede</span>
-            <span class="text-xs text-slate-600">Mostrando información individual para <strong>${getSedeConfig(selectedSedeForAdmin).nombreSede}</strong></span>
-          </div>
-          <select id="adminSedePicker" class="px-3.5 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs font-bold text-slate-900">
-            ${SEDES_Y_GRADOS.map(s => `<option value="${s.codigoSede}" ${s.codigoSede === selectedSedeForAdmin ? 'selected' : ''}>${s.nombreSede}</option>`).join('')}
-          </select>
-        </div>
-      `;
-    }
+  if (!currentUser || currentUser.perfil !== 'ADMINISTRADOR') return '';
+  const activeSede = getActiveSedeCode();
+  return `
+    <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <span class="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">Selección Individual de Sede</span>
+        <span class="text-xs text-slate-600">Mostrando información individual para <strong>${getSedeConfig(activeSede).nombreSede}</strong></span>
+      </div>
+      <select id="adminSedePicker" class="px-3.5 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs font-bold text-slate-900">
+        ${SEDES_Y_GRADOS.map(s => `<option value="${s.codigoSede}" ${s.codigoSede === activeSede ? 'selected' : ''}>${s.nombreSede}</option>`).join('')}
+      </select>
+    </div>
+  `;
+}
 
     function bindAdminSedeSelector(container) {
-      const picker = container.querySelector('#adminSedePicker');
-      if (!picker) return;
-      picker.addEventListener('change', () => {
-        selectedSedeForAdmin = picker.value;
-        editingAulaId = null;
-        renderCurrentTab();
-      });
-    }
+  const picker = container.querySelector('#adminSedePicker');
+  if (!picker) return;
+  picker.addEventListener('change', () => {
+    const nuevaSede = normalizarSedeCode(picker.value);
+    selectedSedeForAdmin = nuevaSede;
+    selectedSedePerfilesAdmin = nuevaSede;
+    selectedSedeHorarioEdit = nuevaSede;
+    editingAulaId = null;
+    tutorPuertaGradoFilter = '';
+    tutorPuertaAulaFilter = '';
+    tutorPuertaApellidoQuery = '';
+    tutorAulaGradoFilter = '';
+    tutorAulaAulaFilter = '';
+    renderCurrentTab();
+  });
+}
 
     function eliminarAlumnoSede(codigoAlumno) {
       const sedeCode = getActiveSedeCode();
@@ -1576,7 +1618,13 @@
       const sedeCfg = getSedeConfig(sedeCode);
       const aulasSede = getAulasPermanentesDeSede(sedeCode);
       const aulasUnicas = getAulasUnicasPorGrupo(sedeCode, appState);
-      const alumnosSede = appState.tbl_alumnos.filter(a => a.codigoSede === sedeCode);
+      const alumnosSede = (appState.tbl_alumnos || []).filter(
+  a => normalizarSedeCode(a.codigoSede) === normalizarSedeCode(sedeCode)
+);
+
+      const procesosSede = (appState.tbl_alumnos || []).filter(
+  a => normalizarSedeCode(a.codigoSede) === normalizarSedeCode(sedeCode)
+);
       const aulaEnEdicion = editingAulaId ? aulasSede.find(x => x.idAula === editingAulaId) : null;
 
       container.innerHTML = `
@@ -3161,13 +3209,16 @@
         ? getAulasUnicasPorGrupo(sedeCode, appState)
         : getAulasPermanentesDeSede(sedeCode);
 
-      const perfilesSede = appState.accessProfiles.filter(
-        p => p.codigoSede === sedeCode || (p.perfil === 'ADMINISTRADOR' && p.codigoSede === 'TODAS')
-      );
-      const tutoresSede = appState.accessProfiles.filter(
-        p => p.codigoSede === sedeCode && (p.perfil === 'TUTOR_AULA' || p.perfil === 'TUTOR_PUERTA')
-      );
-      const programacionesSede = appState.tbl_programaciones_tutor.filter(pr => pr.codigoSede === sedeCode);
+      const sedeNorm = normalizarSedeCode(sedeCode);
+const perfilesSede = (appState.accessProfiles || []).filter(
+  p => normalizarSedeCode(p.codigoSede) === sedeNorm || (p.perfil === 'ADMINISTRADOR' && normalizarSedeCode(p.codigoSede) === 'TODAS')
+);
+const tutoresSede = (appState.accessProfiles || []).filter(
+  p => normalizarSedeCode(p.codigoSede) === sedeNorm && (p.perfil === 'TUTOR_AULA' || p.perfil === 'TUTOR_PUERTA')
+);
+const programacionesSede = (appState.tbl_programaciones_tutor || []).filter(
+  pr => normalizarSedeCode(pr.codigoSede) === sedeNorm
+);
       const gradosSede = (sedeCfg.grados && sedeCfg.grados.length)
         ? sedeCfg.grados
         : ['Inicial 3 Años', '1° Grado A', '2° Grado A', '3° Grado A', '4° Grado A', '5° Grado A', '6° Grado A'];
