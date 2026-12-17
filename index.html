@@ -738,9 +738,8 @@ function getSedeConfig(code) {
   }
 
 
-
-
       return st;
+      
     }
 
     window.addEventListener('focus', () => {
@@ -1039,7 +1038,7 @@ function getSedeConfig(code) {
 
     function getActiveSedeCode() {
   if (!currentUser) return SEDES_Y_GRADOS[0].codigoSede;
-  if (currentUser.perfil === 'ADMINISTRADOR') {
+  if (currentUser.perfil === 'ADMINISTRADOR'|| currentUser.perfil === 'TUTOR_AULA') {
     const code = normalizarSedeCode(selectedSedeForAdmin);
     return (code && SEDE_MAP[code]) ? code : SEDES_Y_GRADOS[0].codigoSede;
   }
