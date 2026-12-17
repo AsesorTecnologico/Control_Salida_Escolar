@@ -2115,12 +2115,17 @@ function getSedeConfig(code) {
       let lista = verTodas
         ? alumnosAll.slice()
         : alumnosAll.filter(
-            a => normalizarTextoComparacion(a.codigoSede) === normalizarTextoComparacion(userObj.codigoSede)
+            a => normalizarSedeCode(a.codigoSede) === normalizarSedeCode(userObj.codigoSede)
           );
+
+      // TUTOR_PUERTA debe ver la información completa de su sede y filtrar manualmente en pantalla
+      if (userObj.perfil === 'TUTOR_PUERTA') {
+        return lista;
+      }
 
       const progsTutor = (Array.isArray(stateObj.tbl_programaciones_tutor) ? stateObj.tbl_programaciones_tutor : [])
         .filter(pr =>
-          normalizarTextoComparacion(pr.codigoSede) === normalizarTextoComparacion(userObj.codigoSede) &&
+          normalizarSedeCode(pr.codigoSede) === normalizarSedeCode(userObj.codigoSede) &&
           normalizarTextoComparacion(pr.usuarioTutor) === normalizarTextoComparacion(userObj.usuario)
         )
         .map(pr => normalizarTextoComparacion(pr.aula))
@@ -2228,7 +2233,7 @@ function getSedeConfig(code) {
     }
 
     function renderTutorGateFlow(container) {
-      const sedeCode = currentUser.codigoSede;
+      const sedeCode = normalizarSedeCode(currentUser.codigoSede);
       const sedeCfg = getSedeConfig(sedeCode);
       const aulasSede = getAulasPermanentesDeSede(sedeCode);
 
