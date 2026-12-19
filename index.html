@@ -1037,13 +1037,13 @@ function getSedeConfig(code) {
     let tutorPuertaSelectedIds = new Set();
 
     function getActiveSedeCode() {
-  if (!currentUser) return SEDES_Y_GRADOS[0].codigoSede;
-  if (currentUser.perfil === 'ADMINISTRADOR'|| currentUser.perfil === 'TUTOR_AULA') {
-    const code = normalizarSedeCode(selectedSedeForAdmin);
-    return (code && SEDE_MAP[code]) ? code : SEDES_Y_GRADOS[0].codigoSede;
-  }
-  return normalizarSedeCode(currentUser.codigoSede);
-}
+      if (!currentUser) return SEDES_Y_GRADOS[0].codigoSede;
+      if (currentUser.perfil === 'ADMINISTRADOR') {
+        const code = normalizarSedeCode(selectedSedeForAdmin);
+        return (code && SEDE_MAP[code]) ? code : SEDES_Y_GRADOS[0].codigoSede;
+      }
+      return normalizarSedeCode(currentUser.codigoSede);
+    }
 
     function getAulasPermanentesDeSede(sedeCode) {
   const target = normalizarSedeCode(sedeCode);
@@ -1375,6 +1375,11 @@ function getSedeConfig(code) {
       tutorPuertaAulaFilter = '';
       tutorPuertaApellidoQuery = '';
       tutorPuertaSelectedIds.clear();
+
+      // Por defecto TUTOR_AULA inicia sin filtros extra (mostrando toda su asignación)
+      tutorAulaGradoFilter = '';
+      tutorAulaAulaFilter = '';
+      tutorAulaSearchFilter = '';
 
       const tabs = getTabsForRole(acc.perfil);
       activeTab = tabs[0].id;
@@ -2136,6 +2141,8 @@ function getSedeConfig(code) {
         ...progsTutor
       ]));
 
+      // Si TUTOR_AULA tiene aulas o programaciones asignadas, filtra por esas aulas.
+      // Si además tiene grado específico (y no tiene aulas), filtra por ese grado.
       if (aulasUsuario.length > 0) {
         const setAulas = new Set(aulasUsuario);
         lista = lista.filter(a => setAulas.has(normalizarTextoComparacion(a.aula)));
@@ -2146,6 +2153,16 @@ function getSedeConfig(code) {
 
       return lista;
     }
+
+    function getGradoDefaultParaTutorAula(userObj) {
+  if (!userObj || userObj.perfil !== 'TUTOR_AULA') return '';
+  if (typeof tieneGradoEspecificoAsignado === 'function' && tieneGradoEspecificoAsignado(userObj.gradoAsignado)) {
+    return userObj.gradoAsignado;
+  }
+  return '';
+}
+
+
 
     function getAlumnosVisiblesParaUsuario(userObj) {
       if (!userObj) return [];
