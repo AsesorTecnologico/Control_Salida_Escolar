@@ -1470,17 +1470,6 @@ function getSedeConfig(code) {
         return renderPerfilesYProgramacionesAdmin(container);
       }
 
-      if (currentUser.perfil === 'TUTOR_PUERTA') {
-        activeTab = 'tutorFlow';
-        stopContinuousAlarmLoop();
-        return renderTutorGateFlow(container);
-      }
-
-      if (currentUser.perfil === 'TUTOR_AULA') {
-        activeTab = 'aulaModule';
-        return renderTutorAulaModule(container);
-      }
-
       if (activeTab === 'cargaAlumnos') {
         stopContinuousAlarmLoop();
         return renderCargaAlumnosYAulasPorSede(container);
