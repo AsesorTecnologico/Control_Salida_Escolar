@@ -1037,13 +1037,13 @@ function getSedeConfig(code) {
     let tutorPuertaSelectedIds = new Set();
 
     function getActiveSedeCode() {
-      if (!currentUser) return SEDES_Y_GRADOS[0].codigoSede;
-      if (currentUser.perfil === 'ADMINISTRADOR') {
-        const code = normalizarSedeCode(selectedSedeForAdmin);
-        return (code && SEDE_MAP[code]) ? code : SEDES_Y_GRADOS[0].codigoSede;
-      }
-      return normalizarSedeCode(currentUser.codigoSede);
-    }
+  if (!currentUser) return SEDES_Y_GRADOS[0].codigoSede;
+  if (currentUser.perfil === 'ADMINISTRADOR') {
+    const code = normalizarSedeCode(selectedSedeForAdmin);
+    return (code && SEDE_MAP[code]) ? code : SEDES_Y_GRADOS[0].codigoSede;
+  }
+  return normalizarSedeCode(currentUser.codigoSede);
+}
 
     function getAulasPermanentesDeSede(sedeCode) {
   const target = normalizarSedeCode(sedeCode);
@@ -1467,6 +1467,7 @@ function getSedeConfig(code) {
         activeTab = 'aulaModule';
         return renderTutorAulaModule(container);
       }
+      
       if (activeTab === 'cargaAlumnos') {
         stopContinuousAlarmLoop();
         return renderCargaAlumnosYAulasPorSede(container);
