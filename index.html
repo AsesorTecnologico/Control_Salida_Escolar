@@ -1452,6 +1452,19 @@ function getSedeConfig(code) {
       const container = document.getElementById('mainContent');
       if (!currentUser) return;
 
+      // 1. TUTOR DE PUERTA -> siempre su propia vista (notificar al aula)
+      if (currentUser.perfil === 'TUTOR_PUERTA') {
+        activeTab = 'tutorFlow';
+        if (typeof stopContinuousAlarmLoop === 'function') stopContinuousAlarmLoop();
+        return renderTutorGateFlow(container);
+      }
+
+      // 2. TUTOR DE AULA -> siempre su propia vista (alertas + asistencia)
+      if (currentUser.perfil === 'TUTOR_AULA') {
+        activeTab = 'aulaModule';
+        return renderTutorAulaModule(container);
+      }
+
       if (activeTab === 'perfilesProgramaciones' && puedeGestionarPerfilesYProg(currentUser)) {
         stopContinuousAlarmLoop();
         return renderPerfilesYProgramacionesAdmin(container);
@@ -1467,7 +1480,7 @@ function getSedeConfig(code) {
         activeTab = 'aulaModule';
         return renderTutorAulaModule(container);
       }
-      
+
       if (activeTab === 'cargaAlumnos') {
         stopContinuousAlarmLoop();
         return renderCargaAlumnosYAulasPorSede(container);
