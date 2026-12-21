@@ -1452,25 +1452,24 @@ function getSedeConfig(code) {
       const container = document.getElementById('mainContent');
       if (!currentUser) return;
 
-      if (activeTab === 'perfilesProgramaciones' && puedeGestionarPerfilesYProg(currentUser)) {
-        stopContinuousAlarmLoop();
-        return renderPerfilesYProgramacionesAdmin(container);
-      }
-
-      // 1. TUTOR DE PUERTA -> Notificar llegada a aula + Terminar proceso
+      // 1. TUTOR DE PUERTA -> Vista exclusiva: Notificar llegada al aula + Terminar proceso
       if (currentUser.perfil === 'TUTOR_PUERTA') {
         activeTab = 'tutorFlow';
         if (typeof stopContinuousAlarmLoop === 'function') stopContinuousAlarmLoop();
         return renderTutorGateFlow(container);
       }
 
-      // 2. TUTOR DE AULA -> Marcar falta / presente + Indicar va a la puerta
+      // 2. TUTOR DE AULA -> Vista exclusiva: Marcar falta / presente + Indicar va a la puerta
       if (currentUser.perfil === 'TUTOR_AULA') {
         activeTab = 'aulaModule';
         return renderTutorAulaModule(container);
       }
 
       // 3. ADMINISTRADOR
+      if (activeTab === 'perfilesProgramaciones' && puedeGestionarPerfilesYProg(currentUser)) {
+        stopContinuousAlarmLoop();
+        return renderPerfilesYProgramacionesAdmin(container);
+      }
       if (activeTab === 'cargaAlumnos') {
         stopContinuousAlarmLoop();
         return renderCargaAlumnosYAulasPorSede(container);
@@ -1482,10 +1481,6 @@ function getSedeConfig(code) {
       if (activeTab === 'horarioGlobal') {
         stopContinuousAlarmLoop();
         return renderHorarioGlobalAdmin(container);
-      }
-      if (activeTab === 'perfilesProgramaciones') {
-        stopContinuousAlarmLoop();
-        return renderPerfilesYProgramacionesAdmin(container);
       }
       stopContinuousAlarmLoop();
       return renderCargaAlumnosYAulasPorSede(container);
