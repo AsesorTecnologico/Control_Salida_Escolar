@@ -252,9 +252,16 @@
 
     (function populateLoginSedeSelect() {
       const sel = document.getElementById('loginSede');
+      if (!sel) return;
       sel.innerHTML =
         `<option value="TODAS">Todas las Sedes (Perfil Administrador)</option>` +
         SEDES_Y_GRADOS.map(s => `<option value="${s.codigoSede}">${s.nombreSede}</option>`).join('');
+    }
+
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', populateLoginSedeSelect);
+    } else {
+      populateLoginSedeSelect();
     })();
 
     function getTodayISO() {
