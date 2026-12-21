@@ -2668,34 +2668,27 @@
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-100">
-                  ${aulasSede.length ? aulasSede.map(au => {
-                    const res = resolverHorarioAula(au, sedeActivaCode);
-                    return `
+                    ${alumnosSede.length ? alumnosSede.map(a => `
                       <tr>
-                        <td class="px-3 py-2.5 font-bold text-slate-900">${au.nombreAula}</td>
-                        <td class="px-3 py-2.5 font-semibold text-indigo-800">${res.nivel}</td>
-                        <td class="px-3 py-2.5 text-slate-700">${au.grado || '—'}</td>
-                        <td class="px-3 py-2.5 font-mono font-bold text-emerald-800">${res.horaIngreso}</td>
-                        <td class="px-3 py-2.5 font-mono font-bold text-emerald-800">${res.horaSalida}</td>
-                        <td class="px-3 py-2.5 text-slate-500">${res.origen}</td>
-                        <td class="px-3 py-2.5 text-right space-x-1.5 whitespace-nowrap">
-                          <button type="button" data-quick-nivel-aula="${au.idAula}" data-nivel="Inicial"
-                            class="px-2 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-[11px]">
-                            Usar Inicial
-                          </button>
-                          <button type="button" data-quick-nivel-aula="${au.idAula}" data-nivel="Primaria"
-                            class="px-2 py-1 rounded-lg bg-blue-100 hover:bg-blue-200 text-blue-900 font-bold text-[11px]">
-                            Usar Primaria
+                        <td class="px-4 py-2.5 font-bold text-slate-900">${a.nombreAlumno}</td>
+                        <td class="px-4 py-2.5 text-slate-700">${a.grado}</td>
+                        <td class="px-4 py-2.5 font-semibold text-blue-800">${a.aula}</td>
+                        <td class="px-4 py-2.5">${getAsistenciaBadge(a.asistencia)}</td>
+                        <td class="px-4 py-2.5 text-right whitespace-nowrap">
+                          <button type="button" data-del-alumno="${a.codigoAlumno}"
+                            class="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold text-[11px]">
+                            Eliminar
                           </button>
                         </td>
                       </tr>
-                    `;
-                  }).join('') : `
-                    <tr>
-                      <td colspan="7" class="px-4 py-6 text-center text-slate-400">No hay aulas permanentes creadas en ${sedeEdit.nombreSede}.</td>
-                    </tr>
-                  `}
-                </tbody>
+                    `).join('') : `
+                      <tr>
+                        <td colspan="5" class="px-4 py-8 text-center text-slate-400">
+                          No hay alumnos registrados para <strong>${sedeCfg.nombreSede}</strong>.
+                        </td>
+                      </tr>
+                    `}
+                  </tbody>
               </table>
             </div>
           </div>
@@ -3074,24 +3067,27 @@
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-100">
-                  ${programacionesSede.length ? programacionesSede.map(pr => `
-                    <tr>
-                      <td class="px-3 py-2.5 font-bold text-slate-900">${pr.nombreTutor} <span class="text-[11px] font-mono text-slate-500">(${pr.usuarioTutor})</span></td>
-                      <td class="px-3 py-2.5 font-semibold text-blue-800">${pr.aula}</td>
-                      <td class="px-3 py-2.5 text-slate-700">${pr.diasTurno}</td>
-                      <td class="px-3 py-2.5 font-mono font-bold text-emerald-800">${pr.horaIngreso} - ${pr.horaSalida}</td>
-                      <td class="px-3 py-2.5 text-right">
-                        <button type="button" data-del-prog="${pr.idProgramacion}" class="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold text-[11px]">
-                          Eliminar
-                        </button>
-                      </td>
-                    </tr>
-                  `).join('') : `
-                    <tr>
-                      <td colspan="5" class="px-4 py-6 text-center text-slate-400">No hay programaciones registradas en esta sede.</td>
-                    </tr>
-                  `}
-                </tbody>
+                    ${alumnosSede.length ? alumnosSede.map(a => `
+                      <tr>
+                        <td class="px-4 py-2.5 font-bold text-slate-900">${a.nombreAlumno}</td>
+                        <td class="px-4 py-2.5 text-slate-700">${a.grado}</td>
+                        <td class="px-4 py-2.5 font-semibold text-blue-800">${a.aula}</td>
+                        <td class="px-4 py-2.5">${getAsistenciaBadge(a.asistencia)}</td>
+                        <td class="px-4 py-2.5 text-right whitespace-nowrap">
+                          <button type="button" data-del-alumno="${a.codigoAlumno}"
+                            class="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold text-[11px]">
+                            Eliminar
+                          </button>
+                        </td>
+                      </tr>
+                    `).join('') : `
+                      <tr>
+                        <td colspan="5" class="px-4 py-8 text-center text-slate-400">
+                          No hay alumnos registrados para <strong>${sedeCfg.nombreSede}</strong>.
+                        </td>
+                      </tr>
+                    `}
+                  </tbody>
               </table>
             </div>
           </div>
