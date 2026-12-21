@@ -558,31 +558,10 @@ function getSedeConfig(code) {
     }
 
     function loadState() {
-      try {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        if (!raw) return ensureStateExtensions(buildFreshTablesState());
-        const parsed = JSON.parse(raw);
-        if (!Array.isArray(parsed.tbl_alumnos) || !Array.isArray(parsed.accessProfiles)) {
-          return ensureStateExtensions(buildFreshTablesState());
-        }
-        if (!Array.isArray(parsed.tbl_aulas_permanentes)) {
-          parsed.tbl_aulas_permanentes = buildDefaultAulasPermanentes();
-        }
-        if (!parsed.horarioGlobal) {
-          parsed.horarioGlobal = buildDefaultHorarioGlobal();
-        }
-        if (!parsed.horariosPorNivel) {
-          parsed.horariosPorNivel = buildDefaultHorariosPorNivel();
-        }
-        if (!parsed.horariosPorSede) {
-          parsed.horariosPorSede = buildDefaultHorariosPorSede(parsed.horarioGlobal);
-        }
-        ensureStateExtensions(parsed);
-        ensureDayRollover(parsed);
-        return parsed;
-      } catch (e) {
-        return ensureStateExtensions(buildFreshTablesState());
-      }
+      const fresh = buildFreshTablesState();
+      ensureStateExtensions(fresh);
+      ensureDayRollover(fresh);
+      return fresh;
     }
 
     function getSyncBucketId() {
@@ -869,7 +848,7 @@ function getSedeConfig(code) {
       return parsed;
     }
 
-    function applyIncomingState(incomingRaw, sourceLabel = 'Remoto', forceApply = false) {
+    function applyIncomingState(incomingRaw, sourceLabel = 'SHEETS', forceApply = false) {
       const currentTs = Number((appState && appState._updatedAt) || 0);
       const rawTs = Number((incomingRaw && incomingRaw._updatedAt) || 0);
 
@@ -892,23 +871,7 @@ function getSedeConfig(code) {
 
         appState = incoming;
         syncCurrentUserFromState();
-        if (currentUser && Array.isArray(appState.accessProfiles)) {
-          const perfilActualizado = appState.accessProfiles.find(
-            p => String(p.usuario || '').trim().toLowerCase() === String(currentUser.usuario || '').trim().toLowerCase()
-          );
-          if (perfilActualizado) {
-            currentUser = Object.assign({}, currentUser, perfilActualizado, {
-              gradoAsignado: perfilActualizado.gradoAsignado || '',
-              aulasAsignadas: Array.isArray(perfilActualizado.aulasAsignadas) ? perfilActualizado.aulasAsignadas : [],
-              puertaAsignada: perfilActualizado.puertaAsignada || ''
-            });
-          }
-        }
-
         lastPushedSerialized = JSON.stringify(appState);
-        try {
-          localStorage.setItem(STORAGE_KEY, lastPushedSerialized);
-        } catch (_) {}
 
         updateHeaderBadges();
         if (currentUser) {
@@ -939,19 +902,6 @@ function getSedeConfig(code) {
         const prevTs = Number(st._updatedAt || 0);
         const nowTs = Date.now();
         st._updatedAt = nowTs > prevTs ? nowTs : prevTs + 1;
-      }
-
-      const serialized = JSON.stringify(st);
-      try {
-        localStorage.setItem(STORAGE_KEY, serialized);
-      } catch (_) {}
-
-      if (!isApplyingRemoteState) {
-        if (syncChannel) {
-          try {
-            syncChannel.postMessage({ type: 'STATE_UPDATED', state: st });
-          } catch (_) {}
-        }
         pushStateToCloud(st, actionName, extraPayload);
       }
     }
@@ -1147,23 +1097,27 @@ function getSedeConfig(code) {
       return st;
     }
 
-    document.getElementById('loginForm').addEventListener('submit', e => {
+    document.getElementById('loginForm').addEventListener('submit', async e => {
       e.preventDefault();
       const selectedSede = document.getElementById('loginSede').value;
       const u = document.getElementById('loginUser').value.trim().toLowerCase();
       const p = document.getElementById('loginPass').value;
       const errEl = document.getElementById('loginError');
 
+      errEl.textContent = 'Validando con la hoja de cálculo...';
+      errEl.classList.remove('hidden');
+
+      await pullStateFromCloud(true);
+
       const acc = appState.accessProfiles.find(a => {
         if (a.estado !== 'ACTIVO') return false;
-        if (a.usuario.toLowerCase() !== u || a.clave !== p) return false;
+        if (String(a.usuario || '').toLowerCase() !== u || a.clave !== p) return false;
         if (a.perfil === 'ADMINISTRADOR') return selectedSede === 'TODAS' || selectedSede === a.codigoSede;
-        return a.codigoSede === selectedSede;
+        return normalizarSedeCode(a.codigoSede) === normalizarSedeCode(selectedSede);
       });
 
       if (!acc) {
         errEl.textContent = 'Credenciales o sede inválidas para el perfil seleccionado.';
-        errEl.classList.remove('hidden');
         return;
       }
       errEl.classList.add('hidden');
@@ -1338,6 +1292,34 @@ function getSedeConfig(code) {
 
     function enterApp(acc) {
       currentUser = acc;
+
+      const uNorm = String(acc.usuario || '').trim().toLowerCase();
+      let rolFinal = (perfilNormalizado && perfilNormalizado.perfil) || acc.perfil;
+      if (uNorm.startsWith('puerta.')) rolFinal = 'TUTOR_PUERTA';
+      if (uNorm.startsWith('aula.')) rolFinal = 'TUTOR_AULA';
+
+      currentUser = Object.assign(
+        {},
+        acc,
+        perfilNormalizado || {},
+        {
+          perfil: rolFinal,
+          permisosAcceso: Object.assign(
+            {},
+            getDefaultPermisosPorPerfil(rolFinal, acc.codigoSede),
+            (perfilNormalizado && perfilNormalizado.permisosAcceso) || {}
+          ),
+          gradoAsignado: (perfilNormalizado && perfilNormalizado.gradoAsignado) || acc.gradoAsignado || '',
+          aulasAsignadas: (perfilNormalizado && Array.isArray(perfilNormalizado.aulasAsignadas))
+            ? perfilNormalizado.aulasAsignadas
+            : (Array.isArray(acc.aulasAsignadas) ? acc.aulasAsignadas : [])
+        }
+      );
+
+
+
+
+
       editingAulaId = null;
       ensureDayRollover(appState);
       updateHeaderBadges();
