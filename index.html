@@ -2303,21 +2303,28 @@ function getSedeConfig(code) {
       container.innerHTML = `
         <div class="space-y-6 fade-in">
           <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
-            <td class="px-3 py-2.5 text-right space-x-1.5 whitespace-nowrap">
-  ${tienePermisoUsuario(currentUser, 'puedeNotificarAula') && a.asistencia === ASISTENCIA.PRESENTE && a.etapaFlujo !== FLOW_STEP.FINALIZADO ? `
-    <button type="button" data-notificar-aula="${a.codigoAlumno}"
-      class="px-2.5 py-1 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-bold text-[11px]">
-      Notificar Llegada a Aula
-    </button>
-  ` : ''}
-  ${tienePermisoUsuario(currentUser, 'puedeTerminarProceso') && a.etapaFlujo === FLOW_STEP.CONFIRMADO_AULA ? `
-    <button type="button" data-terminar="${a.codigoAlumno}"
-      class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px]">
-      Terminar Proceso
-    </button>
-  ` : ''}
-</td>
+            <!-- PASO 1: Encabezado y barra de notificación masiva (reemplaza al <td> suelto) -->
+            <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+              <div>
+                <h2 class="text-base font-extrabold text-slate-900">Flujo de Puerta — ${sedeCfg.nombreSede} (${appState.fechaOperativa})</h2>
+                <p class="text-xs text-slate-500">Notifique al aula la llegada del familiar (individual o por selección) y termine el proceso cuando el alumno esté en puerta.</p>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-indigo-50 text-indigo-800">
+                  ${tutorPuertaSelectedIds.size} seleccionado(s)
+                </span>
+                <button id="limpiarSeleccionPuertaBtn" type="button"
+                  class="px-3 py-1.5 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-bold transition">
+                  Limpiar Selección
+                </button>
+                <button id="notificarSeleccionadosBtn" type="button"
+                  class="px-3.5 py-1.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold shadow transition">
+                  Notificar Seleccionados a Aula (${tutorPuertaSelectedIds.size})
+                </button>
+              </div>
+            </div>
 
+            <!-- SE CONSERVA TAL CUAL: Bloque de filtros -->
             <div class="mb-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 items-center">
               <select id="selFiltroGradoPuerta"
                 class="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600">
@@ -2383,18 +2390,27 @@ function getSedeConfig(code) {
                         <td class="px-3 py-2.5 font-mono text-slate-600">${a.horaNotifAula}</td>
                         <td class="px-3 py-2.5 font-mono text-slate-600">${a.horaConfirmAula}</td>
                         <td class="px-3 py-2.5 font-mono text-slate-600">${a.horaFinProceso}</td>
+                        <td class="px-3 py-2.5 font-mono text-slate-600">${a.horaNotifAula}</td>
+                        <td class="px-3 py-2.5 font-mono text-slate-600">${a.horaConfirmAula}</td>
+                        <td class="px-3 py-2.5 font-mono text-slate-600">${a.horaFinProceso}</td>
                         <td class="px-3 py-2.5 text-right space-x-1.5 whitespace-nowrap">
-                          <button type="button" data-notificar-aula="${a.codigoAlumno}"
-                            class="px-2.5 py-1 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-bold text-[11px]">
-                            Notificar a Aula
-                          </button>
-                          ${a.etapaFlujo === FLOW_STEP.CONFIRMADO_AULA ? `
+                          ${(currentUser.perfil === 'TUTOR_PUERTA' || tienePermisoUsuario(currentUser, 'puedeNotificarAula')) && a.asistencia === ASISTENCIA.PRESENTE && a.etapaFlujo !== FLOW_STEP.FINALIZADO ? `
+                            <button type="button" data-notificar-aula="${a.codigoAlumno}"
+                              class="px-2.5 py-1 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-bold text-[11px]">
+                              Notificar Llegada a Aula
+                            </button>
+                          ` : ''}
+                          ${(currentUser.perfil === 'TUTOR_PUERTA' || tienePermisoUsuario(currentUser, 'puedeTerminarProceso')) && a.etapaFlujo === FLOW_STEP.CONFIRMADO_AULA ? `
                             <button type="button" data-terminar="${a.codigoAlumno}"
                               class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px]">
                               Terminar Proceso
                             </button>
                           ` : ''}
+                          ${a.etapaFlujo === FLOW_STEP.FINALIZADO ? `
+                            <span class="text-[11px] font-mono text-emerald-700 font-bold">Fin ${a.horaFinProceso}</span>
+                          ` : ''}
                         </td>
+                      </tr>
                       </tr>
                     `;
                   }).join('') : `
