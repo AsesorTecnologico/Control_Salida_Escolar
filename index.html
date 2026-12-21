@@ -2390,10 +2390,8 @@ function getSedeConfig(code) {
                         <td class="px-3 py-2.5 font-mono text-slate-600">${a.horaNotifAula}</td>
                         <td class="px-3 py-2.5 font-mono text-slate-600">${a.horaConfirmAula}</td>
                         <td class="px-3 py-2.5 font-mono text-slate-600">${a.horaFinProceso}</td>
-                        <td class="px-3 py-2.5 font-mono text-slate-600">${a.horaNotifAula}</td>
-                        <td class="px-3 py-2.5 font-mono text-slate-600">${a.horaConfirmAula}</td>
-                        <td class="px-3 py-2.5 font-mono text-slate-600">${a.horaFinProceso}</td>
-                        <td class="px-3 py-2.5 text-right space-x-1.5 whitespace-nowrap">
+                        
+                       <td class="px-3 py-2.5 text-right space-x-1.5 whitespace-nowrap">
                           ${(currentUser.perfil === 'TUTOR_PUERTA' || tienePermisoUsuario(currentUser, 'puedeNotificarAula')) && a.asistencia === ASISTENCIA.PRESENTE && a.etapaFlujo !== FLOW_STEP.FINALIZADO ? `
                             <button type="button" data-notificar-aula="${a.codigoAlumno}"
                               class="px-2.5 py-1 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-bold text-[11px]">
@@ -2410,7 +2408,6 @@ function getSedeConfig(code) {
                             <span class="text-[11px] font-mono text-emerald-700 font-bold">Fin ${a.horaFinProceso}</span>
                           ` : ''}
                         </td>
-                      </tr>
                       </tr>
                     `;
                   }).join('') : `
@@ -2743,11 +2740,10 @@ function getSedeConfig(code) {
                             Va a la Puerta
                           </button>
                         ` : ''}
-                        ${a.asistencia === ASISTENCIA.PRESENTE && a.etapaFlujo === FLOW_STEP.CONFIRMADO_AULA ? `
-                          <button type="button" data-terminar-aula="${a.codigoAlumno}"
-                            class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px]">
-                            Terminar Proceso
-                          </button>
+                       ${a.asistencia === ASISTENCIA.PRESENTE && a.etapaFlujo === FLOW_STEP.CONFIRMADO_AULA ? `
+                          <span class="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-800 font-bold text-[11px]">
+                            En camino a puerta
+                          </span>
                         ` : ''}
                         ${a.etapaFlujo === FLOW_STEP.FINALIZADO ? `
                           <span class="text-[11px] font-mono text-emerald-700 font-bold">Fin ${a.horaFinProceso}</span>
