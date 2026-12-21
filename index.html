@@ -250,7 +250,7 @@
 
     startCloudSyncLoop();
 
-    (function populateLoginSedeSelect() {
+    function populateLoginSedeSelect() {
       const sel = document.getElementById('loginSede');
       if (!sel) return;
       sel.innerHTML =
@@ -262,7 +262,7 @@
       document.addEventListener('DOMContentLoaded', populateLoginSedeSelect);
     } else {
       populateLoginSedeSelect();
-    })();
+    }
 
     function getTodayISO() {
       const now = new Date();
@@ -2041,8 +2041,8 @@
       const aulasSede = getAulasPermanentesDeSede(sedeCode);
 
       const alumnosSede = getAlumnosVisiblesParaUsuario(currentUser);
-        ? appState.tbl_alumnos.filter(a => a.codigoSede === sedeCode && a.grado === currentUser.gradoAsignado)
-        : appState.tbl_alumnos.filter(a => a.codigoSede === sedeCode);
+        //? appState.tbl_alumnos.filter(a => a.codigoSede === sedeCode && a.grado === currentUser.gradoAsignado)
+        //: appState.tbl_alumnos.filter(a => a.codigoSede === sedeCode);
 
       const gradosDisponibles = Array.from(new Set([
         ...(sedeCfg.grados || []),
@@ -2964,7 +2964,7 @@
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-100">
-                  ${perfilesSede.map(p => {
+                  ${perfilesSede.length ? perfilesSede.map(p => {
                     const alcanceTxt = p.perfil === 'TUTOR_PUERTA'
                       ? `${p.gradoAsignado || 'Todos'} • ${p.puertaAsignada || 'Puerta'}`
                       : (p.perfil === 'TUTOR_AULA'
