@@ -2032,36 +2032,48 @@
       const sedeTarget = normTxt(userObj.codigoSede);
 
       // Base: todos los alumnos de la sede del usuario
-      let lista = (sedeTarget === 'TODAS')
+      let lista = (sedeTarget === 'TODAS' || !sedeTarget)
         ? [...appState.tbl_alumnos]
         : appState.tbl_alumnos.filter(a => normTxt(a.codigoSede) === sedeTarget);
 
-      // Si el perfil tiene grado asignado, filtrar de forma tolerante
+      // Si es TUTOR_PUERTA, siempre ve todos los alumnos de su sede (solo filtra por grado si el perfil lo restringe explícitamente y hay coincidencias)
+      if (userObj.perfil === 'TUTOR_PUERTA') {
+        const gradoTarget = normTxt(userObj.gradoAsignado);
+        if (gradoTarget) {
+          const porGrado = lista.filter(a => normTxt(a.grado) === gradoTarget);
+          if (porGrado.length > 0) return porGrado;
+        }
+        return lista;
+      }
+
+      // Si es TUTOR_AULA, filtra por grado y aulas asignadas; si la combinación devuelve 0 pero sí hay alumnos en la sede, muestra los de la sede para no perder visibilidad
       const gradoTarget = normTxt(userObj.gradoAsignado);
+      const tieneAulas = Array.isArray(userObj.aulasAsignadas) && userObj.aulasAsignadas.filter(Boolean).length > 0;
+
+      if (!gradoTarget && !tieneAulas) {
+        return lista;
+      }
+
+      let filtrada = [...lista];
       if (gradoTarget) {
-        const filtradaPorGrado = lista.filter(a => normTxt(a.grado) === gradoTarget);
-        lista = filtradaPorGrado;
+        filtrada = filtrada.filter(a => normTxt(a.grado) === gradoTarget);
       }
-
-      // Si es TUTOR_AULA y tiene aulas asignadas, filtrar de forma tolerante
-      if (userObj.perfil === 'TUTOR_AULA' && Array.isArray(userObj.aulasAsignadas) && userObj.aulasAsignadas.length > 0) {
+      if (tieneAulas) {
         const setAulas = new Set(userObj.aulasAsignadas.map(normTxt));
-        lista = lista.filter(a => setAulas.has(normTxt(a.aula)));
+        filtrada = filtrada.filter(a => setAulas.has(normTxt(a.aula)));
       }
 
-      return lista;
+      return filtrada.length > 0 ? filtrada : lista;
     }
 
     /* VISTA EXCLUSIVA: TUTOR_PUERTA */
     /* VISTA EXCLUSIVA: TUTOR_PUERTA */
-    function renderTutorGateFlow(container) {
-      //const sedeCode = currentUser.codigoSede;
-      //const sedeCfg = getSedeConfig(sedeCode);
-      const aulasSede = getAulasPermanentesDeSede(sedeCode);
-
+   function renderTutorGateFlow(container) {
+      if (!container || !currentUser) return;
+      const sedeCode = currentUser.codigoSede || SEDES_Y_GRADOS[0].codigoSede;
+      const sedeCfg = getSedeConfig(sedeCode);
+      const aulasSede = getAulasUnicasPorGrupo(sedeCode, appState);
       const alumnosSede = getAlumnosVisiblesParaUsuario(currentUser);
-        //? appState.tbl_alumnos.filter(a => a.codigoSede === sedeCode && a.grado === currentUser.gradoAsignado)
-        //: appState.tbl_alumnos.filter(a => a.codigoSede === sedeCode);
 
       const gradosDisponibles = Array.from(new Set([
         ...(sedeCfg.grados || []),
@@ -2337,9 +2349,10 @@
 
     /* VISTA EXCLUSIVA: TUTOR_AULA */
     function renderTutorAulaModule(container) {
-      const alumnosSede = getAlumnosVisiblesParaUsuario(currentUser);
-      const sedeCode = currentUser.codigoSede;
+      if (!container || !currentUser) return;
+      const sedeCode = currentUser.codigoSede || SEDES_Y_GRADOS[0].codigoSede;
       const sedeCfg = getSedeConfig(sedeCode);
+      const alumnosSede = getAlumnosVisiblesParaUsuario(currentUser);
       const alumnosConAlarma = alumnosSede.filter(
         a => (a.alarmaActiva || a.etapaFlujo === FLOW_STEP.NOTIFICADO_AULA) && a.asistencia === ASISTENCIA.PRESENTE
       );
@@ -2402,7 +2415,7 @@
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-100">
-                  ${alumnosSede.map(a => `
+                  ${alumnosSede.length ? alumnosSede.map(a => `
                     <tr class="${a.alarmaActiva ? 'bg-rose-50/80' : ''}">
                       <td class="px-3 py-2.5 font-bold text-slate-900">${a.nombreAlumno}</td>
                       <td class="px-3 py-2.5 text-slate-700">${a.grado}</td>
@@ -2435,7 +2448,13 @@
                         ` : ''}
                       </td>
                     </tr>
-                  `).join('')}
+                  `).join('') : `
+                    <tr>
+                      <td colspan="7" class="px-4 py-8 text-center text-slate-400">
+                        No hay alumnos cargados aún para <strong>${sedeCfg.nombreSede}</strong>.
+                      </td>
+                    </tr>
+                  `}
                 </tbody>
               </table>
             </div>
