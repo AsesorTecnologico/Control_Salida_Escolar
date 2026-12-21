@@ -1311,10 +1311,10 @@ function getSedeConfig(code) {
           perfil: rolFinal,
           codigoSede: normalizarSedeCode((perfilNormalizado && perfilNormalizado.codigoSede) || acc.codigoSede),
           nombreSede: (perfilNormalizado && perfilNormalizado.nombreSede) || acc.nombreSede,
-          permisosAcceso: Object.assign(
-            {},
-            getDefaultPermisosPorPerfil(rolFinal, (perfilNormalizado && perfilNormalizado.codigoSede) || acc.codigoSede),
-            (perfilNormalizado && perfilNormalizado.permisosAcceso) || {}
+          // Permisos estrictos según el rol (sin cruzar acciones de Puerta y Aula)
+          permisosAcceso: getDefaultPermisosPorPerfil(
+            rolFinal,
+            (perfilNormalizado && perfilNormalizado.codigoSede) || acc.codigoSede
           ),
           gradoAsignado: (perfilNormalizado && perfilNormalizado.gradoAsignado) || acc.gradoAsignado || '',
           aulasAsignadas: (perfilNormalizado && Array.isArray(perfilNormalizado.aulasAsignadas))
@@ -2012,8 +2012,14 @@ function getSedeConfig(code) {
     }
 
     function terminarProcesoSalida(codigoAlumno) {
+      if (!currentUser || currentUser.perfil !== 'TUTOR_PUERTA') return;
       const st = appState.tbl_alumnos.find(a => a.codigoAlumno === codigoAlumno && a.codigoSede === currentUser.codigoSede);
       if (!st) return;
+
+      if (st.etapaFlujo !== FLOW_STEP.CONFIRMADO_AULA) {
+        showToast('El Tutor de Aula aún debe confirmar que el alumno va en camino a la puerta.');
+        return;
+      }
 
       const hora = getNowHHMM();
       st.etapaFlujo = FLOW_STEP.FINALIZADO;
@@ -2035,7 +2041,7 @@ function getSedeConfig(code) {
       saveState();
       syncTableEvent('TERMINAR_PROCESO', { codigoAlumno, horaFinProceso: hora, fecha: appState.fechaOperativa });
       renderCurrentTab();
-      showToast(`Proceso terminado para ${st.nombreAlumno}.`);
+      showToast(`Salida confirmada y proceso finalizado para ${st.nombreAlumno}.`);
     }
 
     function coincideApellido(nombreCompleto, query) {
@@ -2359,20 +2365,28 @@ function getSedeConfig(code) {
                         <td class="px-3 py-2.5 font-mono text-slate-600">${a.horaFinProceso}</td>
                         
                        <td class="px-3 py-2.5 text-right space-x-1.5 whitespace-nowrap">
-                          ${(currentUser.perfil === 'TUTOR_PUERTA' || tienePermisoUsuario(currentUser, 'puedeNotificarAula')) && a.asistencia === ASISTENCIA.PRESENTE && a.etapaFlujo !== FLOW_STEP.FINALIZADO ? `
+                          ${a.asistencia === ASISTENCIA.PRESENTE && a.etapaFlujo === FLOW_STEP.PENDIENTE ? `
                             <button type="button" data-notificar-aula="${a.codigoAlumno}"
                               class="px-2.5 py-1 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-bold text-[11px]">
-                              Notificar Llegada a Aula
+                              Notificar a Aula (Acercarse a Puerta)
                             </button>
                           ` : ''}
-                          ${(currentUser.perfil === 'TUTOR_PUERTA' || tienePermisoUsuario(currentUser, 'puedeTerminarProceso')) && a.etapaFlujo === FLOW_STEP.CONFIRMADO_AULA ? `
+                          ${a.etapaFlujo === FLOW_STEP.NOTIFICADO_AULA ? `
+                            <span class="px-2 py-1 rounded-lg bg-amber-100 text-amber-900 font-bold text-[11px]">
+                              Esperando confirmación de Aula
+                            </span>
+                          ` : ''}
+                          ${a.etapaFlujo === FLOW_STEP.CONFIRMADO_AULA ? `
                             <button type="button" data-terminar="${a.codigoAlumno}"
                               class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px]">
-                              Terminar Proceso
+                              Confirmar Llegada (Finalizar Salida)
                             </button>
                           ` : ''}
                           ${a.etapaFlujo === FLOW_STEP.FINALIZADO ? `
-                            <span class="text-[11px] font-mono text-emerald-700 font-bold">Fin ${a.horaFinProceso}</span>
+                            <span class="text-[11px] font-mono text-emerald-700 font-bold">Salida Finalizada ${a.horaFinProceso}</span>
+                          ` : ''}
+                          ${a.asistencia === ASISTENCIA.FALTA ? `
+                            <span class="text-[11px] font-bold text-rose-600">Falta</span>
                           ` : ''}
                         </td>
                       </tr>
