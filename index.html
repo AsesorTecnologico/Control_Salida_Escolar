@@ -1291,9 +1291,14 @@ function getSedeConfig(code) {
     }
 
     function enterApp(acc) {
-      currentUser = acc;
+      ensureDayRollover(appState);
+      ensureStateExtensions(appState);
 
       const uNorm = String(acc.usuario || '').trim().toLowerCase();
+      const perfilNormalizado = appState.accessProfiles.find(
+        p => String(p.usuario || '').trim().toLowerCase() === uNorm
+      );
+
       let rolFinal = (perfilNormalizado && perfilNormalizado.perfil) || acc.perfil;
       if (uNorm.startsWith('puerta.')) rolFinal = 'TUTOR_PUERTA';
       if (uNorm.startsWith('aula.')) rolFinal = 'TUTOR_AULA';
@@ -1304,9 +1309,11 @@ function getSedeConfig(code) {
         perfilNormalizado || {},
         {
           perfil: rolFinal,
+          codigoSede: normalizarSedeCode((perfilNormalizado && perfilNormalizado.codigoSede) || acc.codigoSede),
+          nombreSede: (perfilNormalizado && perfilNormalizado.nombreSede) || acc.nombreSede,
           permisosAcceso: Object.assign(
             {},
-            getDefaultPermisosPorPerfil(rolFinal, acc.codigoSede),
+            getDefaultPermisosPorPerfil(rolFinal, (perfilNormalizado && perfilNormalizado.codigoSede) || acc.codigoSede),
             (perfilNormalizado && perfilNormalizado.permisosAcceso) || {}
           ),
           gradoAsignado: (perfilNormalizado && perfilNormalizado.gradoAsignado) || acc.gradoAsignado || '',
@@ -1316,12 +1323,7 @@ function getSedeConfig(code) {
         }
       );
 
-
-
-
-
       editingAulaId = null;
-      ensureDayRollover(appState);
       updateHeaderBadges();
       renderHeaderActionsForRole();
 
@@ -1333,37 +1335,20 @@ function getSedeConfig(code) {
         TUTOR_AULA: 'Tutor Aula',
         ADMINISTRADOR: 'Administrador'
       };
-      document.getElementById('roleBadge').textContent = roleTitles[acc.perfil] || acc.perfil;
-      const sedeText = acc.codigoSede === 'TODAS' ? 'Todas las Sedes' : acc.nombreSede;
-      document.getElementById('userContextLabel').textContent = `${acc.nombre} • ${sedeText}`;
-
-      ensureStateExtensions(appState);
-      const perfilNormalizado = appState.accessProfiles.find(
-        p => String(p.usuario || '').trim().toLowerCase() === String(acc.usuario || '').trim().toLowerCase()
-      );
-      currentUser = Object.assign(
-        {},
-        acc,
-        perfilNormalizado || {},
-        {
-          gradoAsignado: (perfilNormalizado && perfilNormalizado.gradoAsignado) || acc.gradoAsignado || '',
-          aulasAsignadas: (perfilNormalizado && Array.isArray(perfilNormalizado.aulasAsignadas))
-            ? perfilNormalizado.aulasAsignadas
-            : (Array.isArray(acc.aulasAsignadas) ? acc.aulasAsignadas : [])
-        }
-      );
+      document.getElementById('roleBadge').textContent = roleTitles[currentUser.perfil] || currentUser.perfil;
+      const sedeText = currentUser.codigoSede === 'TODAS' ? 'Todas las Sedes' : currentUser.nombreSede;
+      document.getElementById('userContextLabel').textContent = `${currentUser.nombre} • ${sedeText}`;
 
       tutorPuertaGradoFilter = '';
       tutorPuertaAulaFilter = '';
       tutorPuertaApellidoQuery = '';
       tutorPuertaSelectedIds.clear();
 
-      // Por defecto TUTOR_AULA inicia sin filtros extra (mostrando toda su asignación)
       tutorAulaGradoFilter = '';
       tutorAulaAulaFilter = '';
       tutorAulaSearchFilter = '';
 
-      const tabs = getTabsForRole(acc.perfil);
+      const tabs = getTabsForRole(currentUser.perfil);
       activeTab = tabs[0].id;
       renderTabs(tabs);
       renderCurrentTab();
