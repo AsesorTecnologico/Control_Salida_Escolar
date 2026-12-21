@@ -108,11 +108,24 @@
     };
 
     const FLOW_STEP = {
-      PENDIENTE: 'PENDIENTE_PUERTA',
-      NOTIFICADO_AULA: 'NOTIFICADO_A_AULA',
-      CONFIRMADO_AULA: 'EN_CAMINO_A_PUERTA',
-      FINALIZADO: 'PROCESO_TERMINADO'
+      PENDIENTE: 'PENDIENTE',                 // 🟡 Solicitud enviada al aula
+      EN_ATENCION: 'EN_ATENCION',             // 🔵 Solicitud recibida por el tutor del aula
+      EN_CAMINO: 'EN_CAMINO',                 // 🟠 Estudiante enviado hacia la puerta
+      SALIDA_CONFIRMADA: 'SALIDA_CONFIRMADA', // 🟢 Estudiante entregado y salida registrada
+      CANCELADO: 'CANCELADO'                  // 🔴 Solicitud anulada
     };
+
+    function getEtapaBadge(etapa, alarmaActiva) {
+      const map = {
+        PENDIENTE:         { cls: alarmaActiva ? 'bg-amber-200 text-amber-950 border border-amber-400' : 'bg-amber-100 text-amber-900 border border-amber-300', txt: '🟡 Pendiente' },
+        EN_ATENCION:       { cls: 'bg-blue-100 text-blue-900 border border-blue-300',        txt: '🔵 En atención' },
+        EN_CAMINO:         { cls: 'bg-orange-100 text-orange-900 border border-orange-300',  txt: '🟠 En camino' },
+        SALIDA_CONFIRMADA: { cls: 'bg-emerald-100 text-emerald-900 border border-emerald-300', txt: '🟢 Salida confirmada' },
+        CANCELADO:         { cls: 'bg-rose-100 text-rose-900 border border-rose-300',        txt: '🔴 Cancelado' }
+      };
+      const cfg = map[etapa] || { cls: 'bg-slate-100 text-slate-600', txt: 'Sin solicitud' };
+      return `<span class="px-2.5 py-1 rounded-full text-[11px] font-bold whitespace-nowrap ${cfg.cls}">${cfg.txt}</span>`;
+    }
 
     const SEDES_Y_GRADOS = [
       { codigoSede: 'S01', nombreSede: 'S01 - CAJAMARCA', sheetTab: 'S01_CAJAMARCA', niveles: ['Inicial', 'Primaria'], grados: ['Inicial 3 Años', 'Inicial 4 Años', 'Inicial 5 Años', '1° Grado A', '2° Grado A', '3° Grado A', '4° Grado B', '5° Grado A', '6° Grado A'] },
@@ -1356,7 +1369,7 @@ function getSedeConfig(code) {
       startCloudSyncLoop();
       pullStateFromCloud(false);
     }
-    
+
     function tienePermisoUsuario(userObj, permisoKey) {
       if (!userObj) return false;
       if (userObj.perfil === 'ADMINISTRADOR') return true;
@@ -1933,42 +1946,57 @@ function getSedeConfig(code) {
       return !!(alumno && alumno.etapaFlujo === FLOW_STEP.FINALIZADO);
     }
 
+    let tutorAulaSelectedIds = new Set();
+
     function tutorPuertaNotificarAlumnos(codigosAlumnos) {
+      if (!currentUser || currentUser.perfil !== 'TUTOR_PUERTA') return;
       const ids = Array.isArray(codigosAlumnos) ? codigosAlumnos : [codigosAlumnos];
       const hora = getNowHHMM();
-      let notificadosCount = 0;
+      let notificados = 0;
+      let yaActivos = 0;
 
       ids.forEach(codigoAlumno => {
-        const st = appState.tbl_alumnos.find(a => a.codigoAlumno === codigoAlumno && a.codigoSede === currentUser.codigoSede);
-        if (!st || st.asistencia === ASISTENCIA.FALTA || st.etapaFlujo === FLOW_STEP.FINALIZADO) return;
+        const st = appState.tbl_alumnos.find(
+          a => a.codigoAlumno === codigoAlumno && a.codigoSede === currentUser.codigoSede
+        );
+        if (!st || st.asistencia === ASISTENCIA.FALTA) return;
 
-        st.etapaFlujo = FLOW_STEP.NOTIFICADO_AULA;
+        // Evita duplicar si otro Tutor Puerta ya envió la solicitud
+        if ([FLOW_STEP.PENDIENTE, FLOW_STEP.EN_ATENCION, FLOW_STEP.EN_CAMINO].includes(st.etapaFlujo)) {
+          yaActivos++;
+          return;
+        }
+
+        st.etapaFlujo = FLOW_STEP.PENDIENTE;
         st.horaNotifAula = hora;
+        st.horaConfirmAula = '—';
+        st.horaFinProceso = '—';
         st.alarmaActiva = true;
+        st.usuarioNotifica = currentUser.usuario;
         st.fechaDia = appState.fechaOperativa;
-        notificadosCount++;
+        notificados++;
 
         appState.tbl_notificaciones_aula.unshift({
           fecha: appState.fechaOperativa,
           horaNotificacion: hora,
           codigoSede: st.codigoSede,
+          codigoAlumno: st.codigoAlumno,
           nombreAlumno: st.nombreAlumno,
           grado: st.grado,
           aula: st.aula,
-          tutorPuerta: currentUser.nombre,
-          estado: 'ALARMA_ACTIVA'
+          usuarioResponsable: currentUser.usuario,
+          estado: FLOW_STEP.PENDIENTE
         });
       });
 
-      if (!notificadosCount) {
-        showToast('No hay alumnos presentes elegibles para notificar.');
+      if (!notificados && yaActivos > 0) {
+        showToast('Esos estudiantes ya tienen una solicitud activa.');
         return;
       }
 
-      saveState();
-      syncTableEvent('NOTIFICAR_ALUMNOS_AULA', { codigosAlumnos: ids, horaNotifAula: hora, fecha: appState.fechaOperativa });
+      saveState(appState, 'NOTIFICAR_AL_AULA', { codigosAlumnos: ids, horaNotifAula: hora, usuario: currentUser.usuario });
       renderCurrentTab();
-      showToast(`Alarma activada para ${notificadosCount} alumno(s) hasta indicar que van a la puerta.`);
+      showToast(`Notificado al aula: ${notificados} estudiante(s)${yaActivos ? ` (${yaActivos} ya activos)` : ''}.`);
     }
 
     function tutorAulaMarcarFalta(codigoAlumno) {
@@ -1987,61 +2015,103 @@ function getSedeConfig(code) {
       showToast(`${st.nombreAlumno} marcado como ${st.asistencia}.`);
     }
 
+    function tutorAulaRecibirSolicitudes(codigosAlumnos) {
+      if (!currentUser || currentUser.perfil !== 'TUTOR_AULA') return;
+      const ids = Array.isArray(codigosAlumnos) ? codigosAlumnos : [codigosAlumnos];
+      let recibidos = 0;
+
+      ids.forEach(codigoAlumno => {
+        const st = appState.tbl_alumnos.find(
+          a => a.codigoAlumno === codigoAlumno && a.codigoSede === currentUser.codigoSede
+        );
+        if (!st || st.etapaFlujo !== FLOW_STEP.PENDIENTE) return;
+        st.etapaFlujo = FLOW_STEP.EN_ATENCION;
+        st.alarmaActiva = false;
+        st.usuarioAtiende = currentUser.usuario;
+        recibidos++;
+      });
+
+      if (!recibidos) return;
+      saveState(appState, 'RECIBIR_SOLICITUD', { codigosAlumnos: ids, usuario: currentUser.usuario });
+      renderCurrentTab();
+      showToast(`${recibidos} solicitud(es) marcadas como En atención.`);
+    }
+
     function tutorAulaIndicarVanAPuerta(codigosAlumnos) {
+      if (!currentUser || currentUser.perfil !== 'TUTOR_AULA') return;
       const ids = Array.isArray(codigosAlumnos) ? codigosAlumnos : [codigosAlumnos];
       const hora = getNowHHMM();
       let confirmados = 0;
 
       ids.forEach(codigoAlumno => {
-        const st = appState.tbl_alumnos.find(a => a.codigoAlumno === codigoAlumno && a.codigoSede === currentUser.codigoSede);
+        const st = appState.tbl_alumnos.find(
+          a => a.codigoAlumno === codigoAlumno && a.codigoSede === currentUser.codigoSede
+        );
         if (!st || st.asistencia !== ASISTENCIA.PRESENTE) return;
-        if (st.etapaFlujo !== FLOW_STEP.NOTIFICADO_AULA && !st.alarmaActiva) return;
+        if (![FLOW_STEP.PENDIENTE, FLOW_STEP.EN_ATENCION].includes(st.etapaFlujo) && !st.alarmaActiva) return;
 
-        st.etapaFlujo = FLOW_STEP.CONFIRMADO_AULA;
+        st.etapaFlujo = FLOW_STEP.EN_CAMINO;
         st.horaConfirmAula = hora;
         st.alarmaActiva = false;
+        st.usuarioEnviaPuerta = currentUser.usuario;
         confirmados++;
       });
 
       if (!confirmados) return;
-
-      saveState();
-      syncTableEvent('INDICAR_ALUMNOS_A_PUERTA', { codigosAlumnos: ids, horaConfirmAula: hora, fecha: appState.fechaOperativa });
+      saveState(appState, 'ENVIAR_A_PUERTA', { codigosAlumnos: ids, horaConfirmAula: hora, usuario: currentUser.usuario });
       renderCurrentTab();
-      showToast(`Alarma desactivada: se indicó que ${confirmados} alumno(s) van a la puerta.`);
+      showToast(`Se envió a puerta a ${confirmados} estudiante(s).`);
+    }
+
+    function cancelarSolicitudPuerta(codigoAlumno) {
+      if (!currentUser || currentUser.perfil !== 'TUTOR_PUERTA') return;
+      const st = appState.tbl_alumnos.find(
+        a => a.codigoAlumno === codigoAlumno && a.codigoSede === currentUser.codigoSede
+      );
+      if (!st || ![FLOW_STEP.PENDIENTE, FLOW_STEP.EN_ATENCION].includes(st.etapaFlujo)) return;
+
+      st.etapaFlujo = FLOW_STEP.CANCELADO;
+      st.alarmaActiva = false;
+      st.usuarioCancela = currentUser.usuario;
+
+      saveState(appState, 'CANCELAR_SOLICITUD', { codigoAlumno, usuario: currentUser.usuario });
+      renderCurrentTab();
+      showToast(`Solicitud cancelada para ${st.nombreAlumno}.`);
     }
 
     function terminarProcesoSalida(codigoAlumno) {
       if (!currentUser || currentUser.perfil !== 'TUTOR_PUERTA') return;
-      const st = appState.tbl_alumnos.find(a => a.codigoAlumno === codigoAlumno && a.codigoSede === currentUser.codigoSede);
-      if (!st) return;
-
-      if (st.etapaFlujo !== FLOW_STEP.CONFIRMADO_AULA) {
-        showToast('El Tutor de Aula aún debe confirmar que el alumno va en camino a la puerta.');
+      const st = appState.tbl_alumnos.find(
+        a => a.codigoAlumno === codigoAlumno && a.codigoSede === currentUser.codigoSede
+      );
+      if (!st || st.etapaFlujo !== FLOW_STEP.EN_CAMINO) {
+        showToast('El Tutor de Aula aún debe presionar «Enviar a puerta».');
         return;
       }
 
       const hora = getNowHHMM();
-      st.etapaFlujo = FLOW_STEP.FINALIZADO;
+      st.etapaFlujo = FLOW_STEP.SALIDA_CONFIRMADA;
       st.horaFinProceso = hora;
       st.alarmaActiva = false;
+      st.usuarioConfirmaSalida = currentUser.usuario;
 
       appState.tbl_salidas_estudiantes.unshift({
         fecha: appState.fechaOperativa,
         horaFinProceso: hora,
         codigoSede: st.codigoSede,
+        codigoAlumno: st.codigoAlumno,
         nombreAlumno: st.nombreAlumno,
         grado: st.grado,
         aula: st.aula,
         horaNotifAula: st.horaNotifAula,
         horaConfirmAula: st.horaConfirmAula,
-        estado: 'PROCESO_TERMINADO'
+        usuarioResponsable: currentUser.usuario,
+        estado: FLOW_STEP.SALIDA_CONFIRMADA
       });
 
-      saveState();
-      syncTableEvent('TERMINAR_PROCESO', { codigoAlumno, horaFinProceso: hora, fecha: appState.fechaOperativa });
+      saveState(appState, 'CONFIRMAR_SALIDA', { codigoAlumno, horaFinProceso: hora, usuario: currentUser.usuario });
       renderCurrentTab();
-      showToast(`Salida confirmada y proceso finalizado para ${st.nombreAlumno}.`);
+      showToast(`Salida confirmada para ${st.nombreAlumno}.`);
     }
 
     function coincideApellido(nombreCompleto, query) {
@@ -2364,25 +2434,32 @@ function getSedeConfig(code) {
                         <td class="px-3 py-2.5 font-mono text-slate-600">${a.horaConfirmAula}</td>
                         <td class="px-3 py-2.5 font-mono text-slate-600">${a.horaFinProceso}</td>
                         
-                       <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
-                        <div>
-                          <h2 class="text-base font-extrabold text-slate-900">Lista de Alumnos — Perfil Tutor Puerta (${sedeCfg.nombreSede})</h2>
-                          <p class="text-xs text-slate-500">Notifique al aula cuando llegue el familiar o persona que recoge al alumno, y confirme la llegada física a puerta para finalizar la salida.</p>
-                        </div>
-                        <div class="flex flex-wrap items-center gap-2">
-                          <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-indigo-50 text-indigo-800">
-                            ${tutorPuertaSelectedIds.size} seleccionado(s)
-                          </span>
-                          <button id="limpiarSeleccionPuertaBtn" type="button"
-                            class="px-3 py-1.5 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-bold transition">
-                            Limpiar Selección
-                          </button>
-                          <button id="notificarSeleccionadosBtn" type="button"
-                            class="px-3.5 py-1.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold shadow transition">
-                            Notificar al Aula Seleccionados (${tutorPuertaSelectedIds.size})
-                          </button>
-                        </div>
-                      </div>
+                       <td class="px-3 py-2.5 text-right space-x-1.5 whitespace-nowrap">
+                          ${a.asistencia === ASISTENCIA.PRESENTE && (!a.etapaFlujo || a.etapaFlujo === FLOW_STEP.CANCELADO || a.etapaFlujo === 'PENDIENTE_PUERTA') ? `
+                            <button type="button" data-notificar-aula="${a.codigoAlumno}"
+                              class="px-3 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-bold text-[11px]">
+                              Notificar al aula
+                            </button>
+                          ` : ''}
+                          ${[FLOW_STEP.PENDIENTE, FLOW_STEP.EN_ATENCION].includes(a.etapaFlujo) ? `
+                            <button type="button" data-cancelar-sol="${a.codigoAlumno}"
+                              class="px-2.5 py-1.5 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold text-[11px]">
+                              Cancelar
+                            </button>
+                          ` : ''}
+                          ${a.etapaFlujo === FLOW_STEP.EN_CAMINO ? `
+                            <button type="button" data-terminar="${a.codigoAlumno}"
+                              class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px]">
+                              Confirmar salida
+                            </button>
+                          ` : ''}
+                          ${a.etapaFlujo === FLOW_STEP.SALIDA_CONFIRMADA ? `
+                            <span class="text-[11px] font-mono text-emerald-700 font-bold">Salida ${a.horaFinProceso}</span>
+                          ` : ''}
+                          ${a.asistencia === ASISTENCIA.FALTA ? `
+                            <span class="text-[11px] font-bold text-rose-600">Falta</span>
+                          ` : ''}
+                        </td>
                       </tr>
                     `;
                   }).join('') : `
@@ -2512,7 +2589,8 @@ function getSedeConfig(code) {
         });
       });
       container.querySelectorAll('[data-terminar]').forEach(btn => {
-        btn.addEventListener('click', () => terminarProcesoSalida(btn.dataset.terminar));
+       container.querySelectorAll('[data-cancelar-sol]').forEach(btn => {
+        btn.addEventListener('click', () => cancelarSolicitudPuerta(btn.dataset.cancelarSol));
       });
     }
 
@@ -2705,30 +2783,23 @@ function getSedeConfig(code) {
                       <td class="px-3 py-2.5 font-mono text-slate-600">${a.horaNotifAula}</td>
                       <td class="px-3 py-2.5 font-mono text-slate-600">${a.horaConfirmAula}</td>
                       <td class="px-3 py-2.5 text-right space-x-1.5 whitespace-nowrap">
-                          ${a.asistencia === ASISTENCIA.PRESENTE && a.etapaFlujo === FLOW_STEP.PENDIENTE ? `
-                            <button type="button" data-notificar-aula="${a.codigoAlumno}"
-                              class="px-2.5 py-1 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-bold text-[11px]">
-                              Notificar al aula (ya vinieron a recogerlo)
-                            </button>
-                          ` : ''}
-                          ${a.etapaFlujo === FLOW_STEP.NOTIFICADO_AULA ? `
-                            <span class="px-2.5 py-1 rounded-lg bg-amber-100 text-amber-900 font-bold text-[11px]">
-                              Avisado al aula • Esperando salida
-                            </span>
-                          ` : ''}
-                          ${a.etapaFlujo === FLOW_STEP.CONFIRMADO_AULA ? `
-                            <button type="button" data-terminar="${a.codigoAlumno}"
-                              class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px]">
-                              Confirmar llegada a puerta (Finalizar)
-                            </button>
-                          ` : ''}
-                          ${a.etapaFlujo === FLOW_STEP.FINALIZADO ? `
-                            <span class="text-[11px] font-mono text-emerald-700 font-bold">Finalizado ${a.horaFinProceso}</span>
-                          ` : ''}
-                          ${a.asistencia === ASISTENCIA.FALTA ? `
-                            <span class="text-[11px] font-bold text-rose-600">Falta</span>
-                          ` : ''}
-                        </td>
+                        ${a.asistencia === ASISTENCIA.PRESENTE && a.etapaFlujo === FLOW_STEP.PENDIENTE ? `
+                          <button type="button" data-recibir-sol="${a.codigoAlumno}"
+                            class="px-2.5 py-1.5 rounded-lg bg-blue-100 hover:bg-blue-200 text-blue-900 font-bold text-[11px]">
+                            Recibir
+                          </button>
+                        ` : ''}
+                        ${a.asistencia === ASISTENCIA.PRESENTE && [FLOW_STEP.PENDIENTE, FLOW_STEP.EN_ATENCION].includes(a.etapaFlujo) ? `
+                          <button type="button" data-ir-puerta="${a.codigoAlumno}"
+                            class="px-3 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-700 text-white font-bold text-[11px]">
+                            Enviar a puerta
+                          </button>
+                        ` : ''}
+                        <button type="button" data-falta-aula="${a.codigoAlumno}"
+                          class="px-2.5 py-1.5 rounded-lg ${a.asistencia === ASISTENCIA.FALTA ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200' : 'bg-rose-100 text-rose-800 hover:bg-rose-200'} font-bold text-[11px]">
+                          ${a.asistencia === ASISTENCIA.FALTA ? 'Marcar Presente' : 'Indicar Falta'}
+                        </button>
+                      </td>
                     </tr>
                   `).join('') : `
                     <tr>
@@ -2781,8 +2852,8 @@ function getSedeConfig(code) {
       container.querySelectorAll('[data-falta-aula]').forEach(btn => {
         btn.addEventListener('click', () => tutorAulaMarcarFalta(btn.dataset.faltaAula));
       });
-      container.querySelectorAll('[data-ir-puerta]').forEach(btn => {
-        btn.addEventListener('click', () => tutorAulaIndicarVanAPuerta(btn.dataset.irPuerta));
+      container.querySelectorAll('[data-recibir-sol]').forEach(btn => {
+        btn.addEventListener('click', () => tutorAulaRecibirSolicitudes(btn.dataset.recibirSol));
       });
 
 
@@ -3328,19 +3399,19 @@ const programacionesSede = (appState.tbl_programaciones_tutor || []).filter(
                   </label>
                   <label class="flex items-center gap-2 font-medium text-slate-700 cursor-pointer">
                     <input id="permNotificarAula" type="checkbox" class="rounded border-slate-300" />
-                    <span>Notificar Alumnos a Aula</span>
+                    <span>Notificar al aula (Puerta)</span>
                   </label>
                   <label class="flex items-center gap-2 font-medium text-slate-700 cursor-pointer">
                     <input id="permMarcarFalta" type="checkbox" class="rounded border-slate-300" />
-                    <span>Marcar Falta / Presente</span>
+                    <span>Marcar Falta / Presente (Aula)</span>
                   </label>
                   <label class="flex items-center gap-2 font-medium text-slate-700 cursor-pointer">
                     <input id="permIndicarPuerta" type="checkbox" class="rounded border-slate-300" />
-                    <span>Indicar "Va a la Puerta"</span>
+                    <span>Enviar a puerta (Aula)</span>
                   </label>
                   <label class="flex items-center gap-2 font-medium text-slate-700 cursor-pointer">
                     <input id="permTerminarProceso" type="checkbox" class="rounded border-slate-300" />
-                    <span>Terminar Proceso de Salida</span>
+                    <span>Confirmar salida (Puerta)</span>
                   </label>
                   <label class="flex items-center gap-2 font-medium text-slate-700 cursor-pointer">
                     <input id="permGestionarAulasAlumnos" type="checkbox" class="rounded border-slate-300" />
