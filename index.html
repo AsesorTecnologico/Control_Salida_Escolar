@@ -1669,58 +1669,36 @@
               </div>
 
               <div class="overflow-x-auto border border-slate-200 rounded-xl">
-                <table class="w-full text-left text-xs">
-                  <thead class="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
+                <table class="min-w-full divide-y divide-slate-200 text-xs">
+                  <thead class="bg-slate-50">
                     <tr>
-                      <th class="px-4 py-2.5">Nombre Alumno</th>
-                      <th class="px-4 py-2.5">Grado</th>
-                      <th class="px-4 py-2.5">Aula</th>
-                      <th class="px-4 py-2.5">Asistencia</th>
-                      <th class="px-4 py-2.5 text-right">Eliminar</th>
+                      <th class="px-4 py-2.5 text-left font-bold text-slate-600">Nombre Alumno</th>
+                      <th class="px-4 py-2.5 text-left font-bold text-slate-600">Grado</th>
+                      <th class="px-4 py-2.5 text-left font-bold text-slate-600">Aula</th>
+                      <th class="px-4 py-2.5 text-right font-bold text-slate-600">Eliminar</th>
                     </tr>
                   </thead>
                   <tbody class="divide-y divide-slate-100">
-                  ${alumnosSede.length ? alumnosSede.map(a => `
-                    <tr class="${a.alarmaActiva ? 'bg-rose-50/80' : ''}">
-                      <td class="px-3 py-2.5 font-bold text-slate-900">${a.nombreAlumno}</td>
-                      <td class="px-3 py-2.5 text-slate-700">${a.grado}</td>
-                      <td class="px-3 py-2.5 font-semibold text-blue-800">${a.aula}</td>
-                      <td class="px-3 py-2.5">${getAsistenciaBadge(a.asistencia)}</td>
-                      <td class="px-3 py-2.5">${getEtapaBadge(a.etapaFlujo, a.alarmaActiva)}</td>
-                      <td class="px-3 py-2.5 font-mono text-slate-700">
-                        ${a.horaNotifAula && a.horaNotifAula !== '—'
-                          ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800">Llegó familiar (${a.horaNotifAula})</span>`
-                          : '—'}
-                      </td>
-                      <td class="px-3 py-2.5 text-right space-x-1.5 whitespace-nowrap">
-                        <button type="button" data-falta-aula="${a.codigoAlumno}"
-                          class="px-2.5 py-1 rounded-lg ${a.asistencia === ASISTENCIA.FALTA ? 'bg-emerald-100 text-emerald-900' : 'bg-rose-100 text-rose-800'} font-bold text-[11px]">
-                          ${a.asistencia === ASISTENCIA.FALTA ? 'Marcar Presente' : 'Indicar Falta'}
-                        </button>
-                        ${a.asistencia === ASISTENCIA.PRESENTE && (a.alarmaActiva || a.etapaFlujo === FLOW_STEP.NOTIFICADO_AULA) ? `
-                          <button type="button" data-ir-puerta="${a.codigoAlumno}"
-                            class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[11px]">
-                            Alumno va a la puerta
+                    ${alumnosSede.length ? alumnosSede.map(a => `
+                      <tr>
+                        <td class="px-4 py-2.5 font-bold text-slate-900">${a.nombreAlumno}</td>
+                        <td class="px-4 py-2.5 text-slate-700">${a.grado}</td>
+                        <td class="px-4 py-2.5 font-semibold text-blue-800">${a.aula}</td>
+                        <td class="px-4 py-2.5 text-right whitespace-nowrap">
+                          <button type="button" data-del-alumno="${a.codigoAlumno}"
+                            class="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold text-[11px]">
+                            Eliminar
                           </button>
-                        ` : ''}
-                        ${a.asistencia === ASISTENCIA.PRESENTE && a.etapaFlujo === FLOW_STEP.CONFIRMADO_AULA ? `
-                          <span class="px-2 py-1 rounded-lg bg-indigo-50 text-indigo-800 border border-indigo-200 font-bold text-[11px]">
-                            En camino a puerta (${a.horaConfirmAula})
-                          </span>
-                        ` : ''}
-                        ${a.etapaFlujo === FLOW_STEP.FINALIZADO ? `
-                          <span class="text-[11px] font-mono text-emerald-700 font-bold">Salida ${a.horaFinProceso}</span>
-                        ` : ''}
-                      </td>
-                    </tr>
-                  `).join('') : `
-                    <tr>
-                      <td colspan="7" class="px-4 py-8 text-center text-slate-400">
-                        No hay alumnos asignados para <strong>${sedeCfg.nombreSede}</strong>${currentUser.gradoAsignado ? ` • Grado: <strong>${currentUser.gradoAsignado}</strong>` : ''}${(currentUser.aulasAsignadas && currentUser.aulasAsignadas.length) ? ` • Aulas: <strong>${currentUser.aulasAsignadas.join(', ')}</strong>` : ''}.
-                      </td>
-                    </tr>
-                  `}
-                </tbody>
+                        </td>
+                      </tr>
+                    `).join('') : `
+                      <tr>
+                        <td colspan="4" class="px-4 py-8 text-center text-slate-400">
+                          No hay alumnos registrados para <strong>${sedeCfg.nombreSede}</strong>.
+                        </td>
+                      </tr>
+                    `}
+                  </tbody>
                 </table>
               </div>
             </div>
