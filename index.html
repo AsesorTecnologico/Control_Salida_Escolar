@@ -248,7 +248,25 @@
       return profiles;
     }
 
-    startCloudSyncLoop();
+    let isSyncingNow = false;
+    let lastLocalEditTs = 0;
+
+    function markLocalEdit() {
+      lastLocalEditTs = Date.now();
+    }
+
+    function startCloudSyncLoop() {
+      if (window.__cloudSyncTimer) clearInterval(window.__cloudSyncTimer);
+      // Primera sincronización inmediata al abrir en cualquier dispositivo
+      pullStateFromCloud();
+
+      // Actualización en vivo cada 3 segundos
+      window.__cloudSyncTimer = setInterval(() => {
+        if (!document.hidden) {
+          pullStateFromCloud();
+        }
+      }, 3000);
+    }
 
     function populateLoginSedeSelect() {
     const sel = document.getElementById('loginSede');
