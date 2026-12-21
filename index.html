@@ -2438,10 +2438,13 @@ function getSedeConfig(code) {
                           ${a.asistencia === ASISTENCIA.PRESENTE && (!a.etapaFlujo || a.etapaFlujo === FLOW_STEP.CANCELADO || a.etapaFlujo === 'PENDIENTE_PUERTA') ? `
                             <button type="button" data-notificar-aula="${a.codigoAlumno}"
                               class="px-3 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-bold text-[11px]">
-                              Notificar al aula
+                              Llegaron a la puerta
                             </button>
                           ` : ''}
                           ${[FLOW_STEP.PENDIENTE, FLOW_STEP.EN_ATENCION].includes(a.etapaFlujo) ? `
+                            <span class="px-2 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 font-bold text-[11px]">
+                              Esperando al aula...
+                            </span>
                             <button type="button" data-cancelar-sol="${a.codigoAlumno}"
                               class="px-2.5 py-1.5 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold text-[11px]">
                               Cancelar
@@ -2450,11 +2453,13 @@ function getSedeConfig(code) {
                           ${a.etapaFlujo === FLOW_STEP.EN_CAMINO ? `
                             <button type="button" data-terminar="${a.codigoAlumno}"
                               class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px]">
-                              Confirmar salida
+                              Finalizar proceso
                             </button>
                           ` : ''}
                           ${a.etapaFlujo === FLOW_STEP.SALIDA_CONFIRMADA ? `
-                            <span class="text-[11px] font-mono text-emerald-700 font-bold">Salida ${a.horaFinProceso}</span>
+                            <span class="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 font-mono font-bold text-[11px]">
+                              Salida confirmada ${a.horaFinProceso}
+                            </span>
                           ` : ''}
                           ${a.asistencia === ASISTENCIA.FALTA ? `
                             <span class="text-[11px] font-bold text-rose-600">Falta</span>
@@ -2785,22 +2790,22 @@ function getSedeConfig(code) {
                       <td class="px-3 py-2.5 font-mono text-slate-600">${a.horaNotifAula}</td>
                       <td class="px-3 py-2.5 font-mono text-slate-600">${a.horaConfirmAula}</td>
                       <td class="px-3 py-2.5 text-right space-x-1.5 whitespace-nowrap">
-                        ${a.asistencia === ASISTENCIA.PRESENTE && a.etapaFlujo === FLOW_STEP.PENDIENTE ? `
-                          <button type="button" data-recibir-sol="${a.codigoAlumno}"
-                            class="px-2.5 py-1.5 rounded-lg bg-blue-100 hover:bg-blue-200 text-blue-900 font-bold text-[11px]">
-                            Recibir
-                          </button>
-                        ` : ''}
                         ${a.asistencia === ASISTENCIA.PRESENTE && [FLOW_STEP.PENDIENTE, FLOW_STEP.EN_ATENCION].includes(a.etapaFlujo) ? `
                           <button type="button" data-ir-puerta="${a.codigoAlumno}"
                             class="px-3 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-700 text-white font-bold text-[11px]">
-                            Enviar a puerta
+                            Va a la puerta
                           </button>
                         ` : ''}
-                        <button type="button" data-falta-aula="${a.codigoAlumno}"
-                          class="px-2.5 py-1.5 rounded-lg ${a.asistencia === ASISTENCIA.FALTA ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200' : 'bg-rose-100 text-rose-800 hover:bg-rose-200'} font-bold text-[11px]">
-                          ${a.asistencia === ASISTENCIA.FALTA ? 'Marcar Presente' : 'Indicar Falta'}
-                        </button>
+                        ${a.etapaFlujo === FLOW_STEP.EN_CAMINO ? `
+                          <span class="px-2 py-1 rounded-lg bg-indigo-50 text-indigo-800 border border-indigo-200 font-bold text-[11px]">
+                            Notificado a puerta
+                          </span>
+                        ` : ''}
+                        ${a.etapaFlujo === FLOW_STEP.SALIDA_CONFIRMADA ? `
+                          <span class="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 font-mono font-bold text-[11px]">
+                            Salió ${a.horaFinProceso}
+                          </span>
+                        ` : ''}
                       </td>
                     </tr>
                   `).join('') : `
