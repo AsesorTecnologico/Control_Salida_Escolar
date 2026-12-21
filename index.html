@@ -1989,6 +1989,7 @@
     }
 
     /* VISTA EXCLUSIVA: TUTOR_PUERTA */
+    /* VISTA EXCLUSIVA: TUTOR_PUERTA */
     function renderTutorGateFlow(container) {
       const sedeCode = currentUser.codigoSede;
       const sedeCfg = getSedeConfig(sedeCode);
@@ -2020,7 +2021,7 @@
         if (!validIds.has(id)) tutorPuertaSelectedIds.delete(id);
       });
 
-      const elegiblesFiltrados = alumnosFiltrados.filter(a => a.asistencia !== ASISTENCIA.FALTA && a.etapaFlujo !== FLOW_STEP.FINALIZADO);
+      const elegiblesFiltrados = alumnosFiltrados.filter(a => a.asistencia !== ASISTENCIA.FALTA && a.etapaFlujo !== FLOW_STEP.FINALIZADO && a.etapaFlujo === FLOW_STEP.PENDIENTE);
       const todosFiltradosMarcados = elegiblesFiltrados.length > 0 &&
         elegiblesFiltrados.every(a => tutorPuertaSelectedIds.has(a.codigoAlumno));
 
@@ -2031,8 +2032,8 @@
           <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
             <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
               <div>
-                <h2 class="text-sm font-extrabold text-slate-900">Flujo Puerta y Procesos — ${sedeCfg.nombreSede} (${appState.fechaOperativa})</h2>
-                <p class="text-xs text-slate-500">1) Indique <strong>«Llegaron a la puerta»</strong> para notificar al aula. 2) Cuando el aula indique que van en camino, pulse <strong>«Finalizar proceso»</strong> para confirmar la salida.</p>
+                <h2 class="text-sm font-extrabold text-slate-900">Tutor Puerta — ${sedeCfg.nombreSede} (${appState.fechaOperativa})</h2>
+                <p class="text-xs text-slate-500">1) Envía notificación de <strong>«Llegaron a puerta (familiar)»</strong>. 2) <strong>Finaliza el proceso</strong> cuando el alumno llegó.</p>
               </div>
               <div class="flex items-center gap-2 flex-wrap">
                 <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-indigo-50 text-indigo-800">
@@ -2046,7 +2047,7 @@
                 ` : ''}
                 <button id="notificarSeleccionadosBtn" type="button"
                   class="px-3 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold shadow transition">
-                  Llegaron a la puerta (${tutorPuertaSelectedIds.size})
+                  Enviar notificación: llegaron a puerta (${tutorPuertaSelectedIds.size})
                 </button>
               </div>
             </div>
@@ -2092,16 +2093,13 @@
                     <th class="px-3 py-2.5">Aula</th>
                     <th class="px-3 py-2.5">Asistencia</th>
                     <th class="px-3 py-2.5">Estado</th>
-                    <th class="px-3 py-2.5">Llegó Puerta</th>
-                    <th class="px-3 py-2.5">Va a Puerta</th>
-                    <th class="px-3 py-2.5">Salida</th>
-                    <th class="px-3 py-2.5 text-right">Acciones de Puerta</th>
+                    <th class="px-3 py-2.5 text-right">Acciones</th>
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-100">
                   ${alumnosFiltrados.length ? alumnosFiltrados.map(a => {
-                    const isChecked = tutorPuertaSelectedIds.has(a.codigoAlumno) && a.asistencia !== ASISTENCIA.FALTA && a.etapaFlujo !== FLOW_STEP.FINALIZADO;
                     const puedeNotificar = a.asistencia === ASISTENCIA.PRESENTE && (!a.etapaFlujo || a.etapaFlujo === FLOW_STEP.PENDIENTE);
+                    const isChecked = tutorPuertaSelectedIds.has(a.codigoAlumno) && puedeNotificar;
                     return `
                       <tr class="${isChecked ? 'bg-blue-50/70' : ''}">
                         <td class="px-3 py-2.5">
@@ -2114,30 +2112,27 @@
                         <td class="px-3 py-2.5 font-semibold text-blue-800">${a.aula}</td>
                         <td class="px-3 py-2.5">${getAsistenciaBadge(a.asistencia)}</td>
                         <td class="px-3 py-2.5">${getEtapaBadge(a.etapaFlujo, a.alarmaActiva)}</td>
-                        <td class="px-3 py-2.5 font-mono text-slate-600">${a.horaNotifAula}</td>
-                        <td class="px-3 py-2.5 font-mono text-slate-600">${a.horaConfirmAula}</td>
-                        <td class="px-3 py-2.5 font-mono text-slate-600">${a.horaFinProceso}</td>
                         <td class="px-3 py-2.5 text-right space-x-1.5 whitespace-nowrap">
                           ${puedeNotificar ? `
                             <button type="button" data-notificar-aula="${a.codigoAlumno}"
                               class="px-2.5 py-1 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-bold text-[11px]">
-                              Llegaron a la puerta
+                              Notificar: llegaron a puerta (familiar)
                             </button>
                           ` : ''}
                           ${a.asistencia === ASISTENCIA.PRESENTE && a.etapaFlujo === FLOW_STEP.NOTIFICADO_AULA ? `
                             <span class="px-2 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 font-bold text-[11px]">
-                              Esperando al aula...
+                              Notificado (${a.horaNotifAula}) • Esperando aula
                             </span>
                           ` : ''}
                           ${a.asistencia === ASISTENCIA.PRESENTE && a.etapaFlujo === FLOW_STEP.CONFIRMADO_AULA ? `
                             <button type="button" data-terminar="${a.codigoAlumno}"
                               class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px]">
-                              Finalizar proceso
+                              Finalizar proceso (alumno llegó)
                             </button>
                           ` : ''}
                           ${a.etapaFlujo === FLOW_STEP.FINALIZADO ? `
                             <span class="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 font-mono font-bold text-[11px]">
-                              Salida confirmada ${a.horaFinProceso}
+                              Finalizado (${a.horaFinProceso})
                             </span>
                           ` : ''}
                           ${a.asistencia === ASISTENCIA.FALTA ? `
@@ -2148,7 +2143,7 @@
                     `;
                   }).join('') : `
                     <tr>
-                      <td colspan="10" class="px-4 py-8 text-center text-slate-400">
+                      <td colspan="7" class="px-4 py-8 text-center text-slate-400">
                         No se encontraron alumnos con el filtro aplicado.
                       </td>
                     </tr>
@@ -2215,7 +2210,7 @@
         const badge = container.querySelector('.bg-indigo-50.text-indigo-800');
         if (badge) badge.textContent = `${count} seleccionado(s)`;
         const btn = document.getElementById('notificarSeleccionadosBtn');
-        if (btn) btn.textContent = `Llegaron a la puerta (${count})`;
+        if (btn) btn.textContent = `Enviar notificación: llegaron a puerta (${count})`;
         container.querySelectorAll('input[name="chkAlumnoPuerta"]').forEach(item => {
           const row = item.closest('tr');
           if (row) row.classList.toggle('bg-blue-50/70', item.checked);
@@ -2291,12 +2286,12 @@
             <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
               <div>
                 <p class="text-xs font-extrabold uppercase tracking-wider ${alumnosConAlarma.length ? 'text-rose-700' : 'text-slate-600'}">
-                  ${alumnosConAlarma.length ? `Alumnos con Alerta Activa (${alumnosConAlarma.length}) — Llegaron a la puerta` : 'Sin Alertas Activas en Este Momento'}
+                  ${alumnosConAlarma.length ? `Notificación recibida (${alumnosConAlarma.length}) — Llegó puerta (familiar)` : 'Sin Notificaciones Activas'}
                 </p>
                 <p class="text-xs ${alumnosConAlarma.length ? 'text-rose-900 font-medium' : 'text-slate-500'} mt-0.5">
                   ${alumnosConAlarma.length
-                    ? 'Notifique qué alumno va a la puerta. Tutor Puerta finalizará el proceso para confirmar la salida.'
-                    : 'Cuando Puerta indique que llegaron, aparecerán aquí con alerta para enviar al alumno.'}
+                    ? 'Indique que el alumno va a la puerta para que Tutor Puerta finalice el proceso.'
+                    : 'Aquí aparecerán los alumnos cuando el familiar llegue a la puerta.'}
                 </p>
               </div>
               ${alumnosConAlarma.length ? `
@@ -2313,11 +2308,11 @@
                   <div class="bg-white rounded-xl border border-rose-300 p-3 flex items-center justify-between gap-2 shadow-2xs">
                     <div>
                       <p class="text-xs font-extrabold text-slate-900">${x.nombreAlumno}</p>
-                      <p class="text-[11px] text-slate-600">${x.grado} &bull; <span class="font-bold text-blue-800">${x.aula}</span> &bull; Llegó: <span class="font-mono">${x.horaNotifAula}</span></p>
+                      <p class="text-[11px] text-slate-600">${x.grado} &bull; <span class="font-bold text-blue-800">${x.aula}</span> &bull; Llegó familiar: <span class="font-mono">${x.horaNotifAula}</span></p>
                     </div>
                     <button type="button" data-ir-puerta="${x.codigoAlumno}"
                       class="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold whitespace-nowrap">
-                      Va a la puerta
+                      Alumno va a la puerta
                     </button>
                   </div>
                 `).join('')}
@@ -2326,8 +2321,8 @@
           </div>
 
           <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
-            <h2 class="text-base font-extrabold text-slate-900 mb-1">Módulo Tutor de Aula — ${sedeCfg.nombreSede} (${appState.fechaOperativa})</h2>
-            <p class="text-xs text-slate-500 mb-4">Solo notifica que el alumno <strong>va a la puerta</strong>. La confirmación final de salida la realiza Tutor Puerta.</p>
+            <h2 class="text-base font-extrabold text-slate-900 mb-1">Tutor Aula — ${sedeCfg.nombreSede} (${appState.fechaOperativa})</h2>
+            <p class="text-xs text-slate-500 mb-4">Recibe notificación de <strong>«Llegó Puerta (familiar)»</strong> e indica que el <strong>alumno va a la puerta</strong>.</p>
 
             <div class="overflow-x-auto border border-slate-200 rounded-xl">
               <table class="w-full text-left text-xs">
@@ -2338,9 +2333,8 @@
                     <th class="px-3 py-2.5">Aula</th>
                     <th class="px-3 py-2.5">Asistencia</th>
                     <th class="px-3 py-2.5">Estado</th>
-                    <th class="px-3 py-2.5">Llegó Puerta</th>
-                    <th class="px-3 py-2.5">Va a Puerta</th>
-                    <th class="px-3 py-2.5 text-right">Acciones de Aula</th>
+                    <th class="px-3 py-2.5">Notificación Llegó Puerta Familiar</th>
+                    <th class="px-3 py-2.5 text-right">Acciones</th>
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-100">
@@ -2351,8 +2345,11 @@
                       <td class="px-3 py-2.5 font-semibold text-blue-800">${a.aula}</td>
                       <td class="px-3 py-2.5">${getAsistenciaBadge(a.asistencia)}</td>
                       <td class="px-3 py-2.5">${getEtapaBadge(a.etapaFlujo, a.alarmaActiva)}</td>
-                      <td class="px-3 py-2.5 font-mono text-slate-600">${a.horaNotifAula}</td>
-                      <td class="px-3 py-2.5 font-mono text-slate-600">${a.horaConfirmAula}</td>
+                      <td class="px-3 py-2.5 font-mono text-slate-700">
+                        ${a.horaNotifAula && a.horaNotifAula !== '—'
+                          ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800">Llegó familiar (${a.horaNotifAula})</span>`
+                          : '—'}
+                      </td>
                       <td class="px-3 py-2.5 text-right space-x-1.5 whitespace-nowrap">
                         <button type="button" data-falta-aula="${a.codigoAlumno}"
                           class="px-2.5 py-1 rounded-lg ${a.asistencia === ASISTENCIA.FALTA ? 'bg-emerald-100 text-emerald-900' : 'bg-rose-100 text-rose-800'} font-bold text-[11px]">
@@ -2361,12 +2358,12 @@
                         ${a.asistencia === ASISTENCIA.PRESENTE && (a.alarmaActiva || a.etapaFlujo === FLOW_STEP.NOTIFICADO_AULA) ? `
                           <button type="button" data-ir-puerta="${a.codigoAlumno}"
                             class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[11px]">
-                            Va a la puerta
+                            Alumno va a la puerta
                           </button>
                         ` : ''}
                         ${a.asistencia === ASISTENCIA.PRESENTE && a.etapaFlujo === FLOW_STEP.CONFIRMADO_AULA ? `
                           <span class="px-2 py-1 rounded-lg bg-indigo-50 text-indigo-800 border border-indigo-200 font-bold text-[11px]">
-                            Notificado a puerta
+                            En camino a puerta (${a.horaConfirmAula})
                           </span>
                         ` : ''}
                         ${a.etapaFlujo === FLOW_STEP.FINALIZADO ? `
