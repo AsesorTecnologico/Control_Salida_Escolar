@@ -2801,7 +2801,6 @@
       ensureStateExtensions(appState);
 
       const aulasSede = getAulasUnicasPorGrupo(sedeCode, appState);
-      const alumnosSede = appState.tbl_alumnos.filter(a => a.codigoSede === sedeCode);
 
 
       const esAdminGlobal = currentUser && currentUser.perfil === 'ADMINISTRADOR';
@@ -2952,55 +2951,26 @@
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-100">
-                  ${perfilesSede.length ? perfilesSede.map(p => {
-                    const perm = p.permisosAcceso || getDefaultPermisosPorPerfil(p.perfil, p.codigoSede);
-                    const alcance = p.perfil === 'ADMINISTRADOR'
-                      ? (p.codigoSede === 'TODAS' ? 'Todas las Sedes' : p.nombreSede)
-                      : (p.perfil === 'TUTOR_PUERTA'
-                        ? (p.puertaAsignada || 'Puerta Principal')
-                        : `${p.gradoAsignado || 'Todos los grados'} • ${(p.aulasAsignadas && p.aulasAsignadas.length) ? p.aulasAsignadas.join(', ') : 'Todas las aulas'}`);
-                    const activos = [
-                      perm.verTodasLasSedes && 'Todas sedes',
-                      perm.puedeNotificarAula && 'Notificar aula',
-                      perm.puedeMarcarFalta && 'Falta/Presente',
-                      perm.puedeIndicarPuerta && 'Va a puerta',
-                      perm.puedeTerminarProceso && 'Terminar',
-                      perm.puedeGestionarAulasYAlumnos && 'Aulas/Alumnos',
-                      perm.puedeConfigurarHorarios && 'Horarios',
-                      perm.puedeAdministrarPerfiles && 'Perfiles'
-                    ].filter(Boolean).join(', ') || 'Básico';
-                    return `
-                      <tr>
-                        <td class="px-3 py-2.5 font-mono font-bold text-slate-900">${p.usuario}</td>
-                        <td class="px-3 py-2.5 font-semibold text-slate-800">${p.nombre}</td>
-                        <td class="px-3 py-2.5">
-                          <select data-change-rol-perf="${p.codigoPerfil}" class="px-2 py-1 rounded-lg border border-slate-300 bg-white text-[11px] font-bold">
-                            <option value="TUTOR_AULA" ${p.perfil === 'TUTOR_AULA' ? 'selected' : ''}>TUTOR_AULA</option>
-                            <option value="TUTOR_PUERTA" ${p.perfil === 'TUTOR_PUERTA' ? 'selected' : ''}>TUTOR_PUERTA</option>
-                            <option value="ADMINISTRADOR" ${p.perfil === 'ADMINISTRADOR' ? 'selected' : ''}>ADMINISTRADOR</option>
-                          </select>
-                        </td>
-                        <td class="px-3 py-2.5 text-slate-700">${alcance}</td>
-                        <td class="px-3 py-2.5 text-[11px] text-slate-600">${activos}</td>
-                        <td class="px-3 py-2.5">
-                          <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${p.estado === 'ACTIVO' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}">${p.estado}</span>
-                        </td>
-                        <td class="px-3 py-2.5 text-right space-x-1 whitespace-nowrap">
-                          <button type="button" data-toggle-perf="${p.codigoPerfil}"
-                            class="px-2 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-[11px]">
-                            ${p.estado === 'ACTIVO' ? 'Desactivar' : 'Activar'}
-                          </button>
-                          <button type="button" data-del-perf="${p.codigoPerfil}"
-                            class="px-2 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold text-[11px]">
-                            Eliminar
-                          </button>
-                        </td>
-                      </tr>
-                    `;
-                  }).join('') : `
+                  ${programacionesSede.length ? programacionesSede.map(pr => `
                     <tr>
-                      <td colspan="7" class="px-4 py-8 text-center text-slate-400">
-                        No hay perfiles registrados para <strong>${sedeCfg.nombreSede}</strong>.
+                      <td class="px-3 py-2.5 font-bold text-slate-900">
+                        ${pr.nombreTutor}
+                        <span class="text-slate-500 font-mono text-[11px]">(${pr.usuarioTutor})</span>
+                      </td>
+                      <td class="px-3 py-2.5 font-semibold text-blue-800">${pr.aula}</td>
+                      <td class="px-3 py-2.5 text-slate-700">${pr.diasTurno}</td>
+                      <td class="px-3 py-2.5 font-mono text-slate-700">${pr.horaIngreso} - ${pr.horaSalida}</td>
+                      <td class="px-3 py-2.5 text-right whitespace-nowrap">
+                        <button type="button" data-del-prog="${pr.idProgramacion}"
+                          class="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold text-[11px]">
+                          Eliminar
+                        </button>
+                      </td>
+                    </tr>
+                  `).join('') : `
+                    <tr>
+                      <td colspan="5" class="px-4 py-8 text-center text-slate-400">
+                        No hay programaciones registradas para <strong>${sedeCfg.nombreSede}</strong>.
                       </td>
                     </tr>
                   `}
