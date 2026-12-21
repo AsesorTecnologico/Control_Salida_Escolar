@@ -2465,20 +2465,27 @@
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-100">
-                  ${procesosSede.length ? procesosSede.map(p => `
+                  ${programacionesSede.length ? programacionesSede.map(pr => `
                     <tr>
-                      <td class="px-3 py-2.5 font-bold text-slate-900">${p.nombreAlumno}</td>
-                      <td class="px-3 py-2.5 text-slate-700">${p.grado}</td>
-                      <td class="px-3 py-2.5 font-semibold text-blue-800">${p.aula}</td>
-                      <td class="px-3 py-2.5">${getAsistenciaBadge(p.asistencia)}</td>
-                      <td class="px-3 py-2.5">${getEtapaBadge(p.etapaFlujo, p.alarmaActiva)}</td>
-                      <td class="px-3 py-2.5 font-mono text-slate-600">${p.horaNotifAula}</td>
-                      <td class="px-3 py-2.5 font-mono text-slate-600">${p.horaConfirmAula}</td>
-                      <td class="px-3 py-2.5 font-mono text-slate-600">${p.horaFinProceso}</td>
+                      <td class="px-3 py-2.5 font-bold text-slate-900">
+                        ${pr.nombreTutor}
+                        <span class="text-slate-500 font-mono text-[11px]">(${pr.usuarioTutor})</span>
+                      </td>
+                      <td class="px-3 py-2.5 font-semibold text-blue-800">${pr.aula}</td>
+                      <td class="px-3 py-2.5 text-slate-700">${pr.diasTurno}</td>
+                      <td class="px-3 py-2.5 font-mono text-slate-700">${pr.horaIngreso} - ${pr.horaSalida}</td>
+                      <td class="px-3 py-2.5 text-right whitespace-nowrap">
+                        <button type="button" data-del-prog="${pr.idProgramacion}"
+                          class="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold text-[11px]">
+                          Eliminar
+                        </button>
+                      </td>
                     </tr>
                   `).join('') : `
                     <tr>
-                      <td colspan="8" class="px-4 py-8 text-center text-slate-400">No hay registros para esta sede.</td>
+                      <td colspan="5" class="px-4 py-8 text-center text-slate-400">
+                        No hay programaciones registradas para <strong>${sedeCfg.nombreSede}</strong>.
+                      </td>
                     </tr>
                   `}
                 </tbody>
@@ -3046,10 +3053,10 @@
                       </tr>
                     `).join('') : `
                       <tr>
-                        <td colspan="5" class="px-4 py-8 text-center text-slate-400">
-                          No hay alumnos registrados para <strong>${sedeCfg.nombreSede}</strong>.
-                        </td>
-                      </tr>
+                      <td colspan="7" class="px-4 py-8 text-center text-slate-400">
+                        No hay perfiles registrados para <strong>${sedeCfg.nombreSede}</strong>.
+                      </td>
+                    </tr>                   
                     `}
                   </tbody>
               </table>
