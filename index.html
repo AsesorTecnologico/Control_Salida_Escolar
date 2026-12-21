@@ -251,18 +251,18 @@
     startCloudSyncLoop();
 
     function populateLoginSedeSelect() {
-      const sel = document.getElementById('loginSede');
-      if (!sel) return;
-      sel.innerHTML =
-        `<option value="TODAS">Todas las Sedes (Perfil Administrador)</option>` +
-        SEDES_Y_GRADOS.map(s => `<option value="${s.codigoSede}">${s.nombreSede}</option>`).join('');
-    }
+    const sel = document.getElementById('loginSede');
+    if (!sel) return;
+    sel.innerHTML =
+      `<option value="TODAS">Todas las Sedes (Perfil Administrador)</option>` +
+      SEDES_Y_GRADOS.map(s => `<option value="${s.codigoSede}">${s.nombreSede}</option>`).join('');
+  }
 
-    if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', populateLoginSedeSelect);
-    } else {
-      populateLoginSedeSelect();
-    }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', populateLoginSedeSelect);
+  } else {
+    populateLoginSedeSelect();
+  }
 
     function getTodayISO() {
       const now = new Date();
@@ -2014,8 +2014,8 @@
     /* VISTA EXCLUSIVA: TUTOR_PUERTA */
     /* VISTA EXCLUSIVA: TUTOR_PUERTA */
     function renderTutorGateFlow(container) {
-      const sedeCode = currentUser.codigoSede;
-      const sedeCfg = getSedeConfig(sedeCode);
+      //const sedeCode = currentUser.codigoSede;
+      //const sedeCfg = getSedeConfig(sedeCode);
       const aulasSede = getAulasPermanentesDeSede(sedeCode);
 
       const alumnosSede = getAlumnosVisiblesParaUsuario(currentUser);
@@ -2646,27 +2646,38 @@
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-100">
-                    ${alumnosSede.length ? alumnosSede.map(a => `
+                  ${aulasSede.length ? aulasSede.map(a => {
+                    const hRes = resolverHorarioAula(a, sedeActivaCode);
+                    return `
                       <tr>
-                        <td class="px-4 py-2.5 font-bold text-slate-900">${a.nombreAlumno}</td>
-                        <td class="px-4 py-2.5 text-slate-700">${a.grado}</td>
-                        <td class="px-4 py-2.5 font-semibold text-blue-800">${a.aula}</td>
-                        <td class="px-4 py-2.5">${getAsistenciaBadge(a.asistencia)}</td>
-                        <td class="px-4 py-2.5 text-right whitespace-nowrap">
-                          <button type="button" data-del-alumno="${a.codigoAlumno}"
-                            class="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold text-[11px]">
-                            Eliminar
+                        <td class="px-3 py-2.5 font-bold text-slate-900">${a.nombreAula}</td>
+                        <td class="px-3 py-2.5">
+                          <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${hRes.nivel === 'Inicial' ? 'bg-amber-100 text-amber-900' : 'bg-blue-100 text-blue-900'}">${hRes.nivel}</span>
+                        </td>
+                        <td class="px-3 py-2.5 text-slate-700">${a.grado || 'General'}</td>
+                        <td class="px-3 py-2.5 font-mono text-slate-700">${hRes.horaIngreso}</td>
+                        <td class="px-3 py-2.5 font-mono text-slate-700">${hRes.horaSalida}</td>
+                        <td class="px-3 py-2.5 text-slate-600">${hRes.origen}</td>
+                        <td class="px-3 py-2.5 text-right space-x-1.5 whitespace-nowrap">
+                          <button type="button" data-quick-nivel-aula="${a.idAula}" data-nivel="Inicial"
+                            class="px-2 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-[11px]">
+                            Inicial
+                          </button>
+                          <button type="button" data-quick-nivel-aula="${a.idAula}" data-nivel="Primaria"
+                            class="px-2 py-1 rounded-lg bg-blue-100 hover:bg-blue-200 text-blue-900 font-bold text-[11px]">
+                            Primaria
                           </button>
                         </td>
                       </tr>
-                    `).join('') : `
-                      <tr>
-                        <td colspan="5" class="px-4 py-8 text-center text-slate-400">
-                          No hay alumnos registrados para <strong>${sedeCfg.nombreSede}</strong>.
-                        </td>
-                      </tr>
-                    `}
-                  </tbody>
+                    `;
+                  }).join('') : `
+                    <tr>
+                      <td colspan="7" class="px-4 py-8 text-center text-slate-400">
+                        No hay aulas creadas para <strong>${sedeEdit.nombreSede}</strong>.
+                      </td>
+                    </tr>
+                  `}
+                </tbody>
               </table>
             </div>
           </div>
@@ -2935,48 +2946,23 @@
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-100">
-                  ${perfilesSede.length ? perfilesSede.map(p => {
-                    const alcanceTxt = p.perfil === 'TUTOR_PUERTA'
-                      ? `${p.gradoAsignado || 'Todos'} • ${p.puertaAsignada || 'Puerta'}`
-                      : (p.perfil === 'TUTOR_AULA'
-                          ? `${p.gradoAsignado || 'Todos'} • ${(p.aulasAsignadas && p.aulasAsignadas.length) ? p.aulasAsignadas.join(', ') : 'Todas las aulas'}`
-                          : (p.nombreSede || sedeCfg.nombreSede));
-                    const permsTxt = Object.entries(p.permisosAcceso || {})
-                      .filter(([, v]) => !!v)
-                      .map(([k]) => k.replace(/^puede/, '').replace(/^ver/, 'Ver '))
-                      .join(', ') || 'Básico';
-                    return `
-                      <tr>
-                        <td class="px-3 py-2.5 font-mono font-bold text-slate-900">${p.usuario}</td>
-                        <td class="px-3 py-2.5 text-slate-800">${p.nombre}</td>
-                        <td class="px-3 py-2.5">
-                          <select data-change-rol-perf="${p.codigoPerfil}" class="px-2 py-1 rounded-lg border border-slate-300 bg-white text-[11px] font-bold text-indigo-800">
-                            <option value="TUTOR_AULA" ${p.perfil === 'TUTOR_AULA' ? 'selected' : ''}>TUTOR_AULA</option>
-                            <option value="TUTOR_PUERTA" ${p.perfil === 'TUTOR_PUERTA' ? 'selected' : ''}>TUTOR_PUERTA</option>
-                            <option value="ADMINISTRADOR" ${p.perfil === 'ADMINISTRADOR' ? 'selected' : ''}>ADMINISTRADOR</option>
-                          </select>
-                        </td>
-                        <td class="px-3 py-2.5 text-slate-700">${alcanceTxt}</td>
-                        <td class="px-3 py-2.5 text-[11px] text-slate-600">${permsTxt}</td>
-                        <td class="px-3 py-2.5">
-                          <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${p.estado === 'ACTIVO' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-700'}">${p.estado}</span>
-                        </td>
-                        <td class="px-3 py-2.5 text-right space-x-1.5 whitespace-nowrap">
-                          <button type="button" data-toggle-perf="${p.codigoPerfil}" class="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-[11px]">
-                            ${p.estado === 'ACTIVO' ? 'Desactivar' : 'Activar'}
-                          </button>
-                          <button type="button" data-del-perf="${p.codigoPerfil}" class="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold text-[11px]">
-                            Eliminar
-                          </button>
-                        </td>
-                      </tr>
-                    `;
-                  }).join('') : `
+                  ${programacionesSede.length ? programacionesSede.map(pr => `
                     <tr>
-                      <td colspan="7" class="px-4 py-8 text-center text-slate-400">
-                        ${alumnosSede.length === 0
-                          ? `No hay alumnos asignados para <strong>${sedeCfg.nombreSede}</strong>${currentUser.gradoAsignado ? ` • Grado: <strong>${currentUser.gradoAsignado}</strong>` : ''}${(currentUser.aulasAsignadas && currentUser.aulasAsignadas.length) ? ` • Aulas: <strong>${currentUser.aulasAsignadas.join(', ')}</strong>` : ''}.`
-                          : 'No se encontraron alumnos con el filtro aplicado.'}
+                      <td class="px-3 py-2.5 font-bold text-slate-900">${pr.nombreTutor} <span class="text-slate-500 font-mono">(${pr.usuarioTutor})</span></td>
+                      <td class="px-3 py-2.5 font-semibold text-blue-800">${pr.aula}</td>
+                      <td class="px-3 py-2.5 text-slate-700">${pr.diasTurno}</td>
+                      <td class="px-3 py-2.5 font-mono text-slate-700">${pr.horaIngreso} - ${pr.horaSalida}</td>
+                      <td class="px-3 py-2.5 text-right whitespace-nowrap">
+                        <button type="button" data-del-prog="${pr.idProgramacion}"
+                          class="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold text-[11px]">
+                          Eliminar
+                        </button>
+                      </td>
+                    </tr>
+                  `).join('') : `
+                    <tr>
+                      <td colspan="5" class="px-4 py-8 text-center text-slate-400">
+                        No hay programaciones registradas para <strong>${sedeCfg.nombreSede}</strong>.
                       </td>
                     </tr>
                   `}
