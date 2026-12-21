@@ -2805,6 +2805,10 @@
     function renderPerfilesYProgramacionesAdmin(container) {
       ensureStateExtensions(appState);
 
+      const aulasSede = getAulasUnicasPorGrupo(sedeCode, appState);
+      const alumnosSede = appState.tbl_alumnos.filter(a => a.codigoSede === sedeCode);
+
+
       const esAdminGlobal = currentUser && currentUser.perfil === 'ADMINISTRADOR';
       if (!esAdminGlobal && currentUser && currentUser.codigoSede) {
         selectedSedePerfilesAdmin = currentUser.codigoSede;
