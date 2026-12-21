@@ -698,7 +698,7 @@
         activeEl.tagName === 'TEXTAREA' ||
         activeEl.isContentEditable
       ));
-      const recentTouchOrClick = (Date.now() - lastUserInteractionAt) < 12000;
+      const recentTouchOrClick = (Date.now() - lastUserInteractionAt) < 1500;
       return hasFormFocus || hasAnyActiveSelection() || hasTypedFormValues() || recentTouchOrClick;
     }
 
