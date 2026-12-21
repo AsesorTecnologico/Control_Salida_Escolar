@@ -2589,7 +2589,9 @@ function getSedeConfig(code) {
         });
       });
       container.querySelectorAll('[data-terminar]').forEach(btn => {
-       container.querySelectorAll('[data-cancelar-sol]').forEach(btn => {
+        btn.addEventListener('click', () => terminarProcesoSalida(btn.dataset.terminar));
+      });
+      container.querySelectorAll('[data-cancelar-sol]').forEach(btn => {
         btn.addEventListener('click', () => cancelarSolicitudPuerta(btn.dataset.cancelarSol));
       });
     }
@@ -2852,8 +2854,8 @@ function getSedeConfig(code) {
       container.querySelectorAll('[data-falta-aula]').forEach(btn => {
         btn.addEventListener('click', () => tutorAulaMarcarFalta(btn.dataset.faltaAula));
       });
-      container.querySelectorAll('[data-recibir-sol]').forEach(btn => {
-        btn.addEventListener('click', () => tutorAulaRecibirSolicitudes(btn.dataset.recibirSol));
+      container.querySelectorAll('[data-ir-puerta]').forEach(btn => {
+        btn.addEventListener('click', () => tutorAulaIndicarVanAPuerta(btn.dataset.irPuerta));
       });
 
 
