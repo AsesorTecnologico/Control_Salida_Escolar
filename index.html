@@ -1527,29 +1527,49 @@
     }
 
     function renderCargaAlumnosYAulasPorSede(container) {
-      const sedeCode = getActiveSedeCode();
+      if (!container) return;
+      ensureStateExtensions(appState);
+
+      const sedeCode = getActiveSedeCode() || SEDES_Y_GRADOS[0].codigoSede;
       const sedeCfg = getSedeConfig(sedeCode);
+
+      if (!Array.isArray(appState.tbl_aulas_permanentes)) {
+        appState.tbl_aulas_permanentes = [];
+      }
+      if (!Array.isArray(appState.tbl_alumnos)) {
+        appState.tbl_alumnos = [];
+      }
+
       const aulasSede = getAulasPermanentesDeSede(sedeCode);
       const aulasUnicas = getAulasUnicasPorGrupo(sedeCode, appState);
-      //const alumnosSede = appState.tbl_alumnos.filter(a => a.codigoSede === sedeCode);
-      const aulaEnEdicion = editingAulaId ? aulasSede.find(x => x.idAula === editingAulaId) : null;
+      const alumnosSede = appState.tbl_alumnos.filter(
+        a => String(a.codigoSede || '').trim().toUpperCase() === String(sedeCode).trim().toUpperCase()
+      );
+      const aulaEnEdicion = editingAulaId
+        ? (aulasSede.find(x => x.idAula === editingAulaId) || aulasUnicas.find(x => x.idAula === editingAulaId))
+        : null;
+
+      const opcionesGrados = (Array.isArray(sedeCfg.grados) && sedeCfg.grados.length)
+        ? sedeCfg.grados
+        : ['1° Grado A', '2° Grado A', '3° Grado A', '4° Grado A', '5° Grado A', '6° Grado A'];
 
       container.innerHTML = `
         <div class="space-y-6 fade-in">
           ${renderAdminSedeSelectorHtml()}
 
+          <!-- SECCIÓN 1: AULAS Y SECCIONES PERMANENTES -->
           <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
             <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
               <div>
-                <h2 class="text-base font-extrabold text-slate-900">Aulas Permanentes — ${sedeCfg.nombreSede}</h2>
+                <h2 class="text-base font-extrabold text-slate-900">Aulas y Secciones Permanentes — ${sedeCfg.nombreSede}</h2>
                 <p class="text-xs text-slate-500">Se crean una sola vez y perduran en todos los días (puede editarlas, actualizarlas o eliminarlas).</p>
               </div>
-              <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-indigo-50 text-indigo-800">${aulasSede.length} aula(s) permanente(s)</span>
+              <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-indigo-50 text-indigo-800">${aulasUnicas.length} aula(s) / sección(es)</span>
             </div>
 
             <form id="aulaSedeForm" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 mb-4 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
               <div>
-                <label class="block text-[11px] font-bold text-slate-700 mb-1">Nombre del Aula</label>
+                <label class="block text-[11px] font-bold text-slate-700 mb-1">Nombre del Aula / Sección</label>
                 <input id="inpNombreAula" type="text" required value="${aulaEnEdicion ? aulaEnEdicion.nombreAula : ''}"
                   placeholder="Ej. Aula 102"
                   class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs" />
@@ -1562,22 +1582,22 @@
                 </select>
               </div>
               <div>
-                <label class="block text-[11px] font-bold text-slate-700 mb-1">Grado Asociado</label>
+                <label class="block text-[11px] font-bold text-slate-700 mb-1">Grado / Sección</label>
                 <select id="inpGradoAula" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold">
                   <option value="">— General / Sin grado fijo —</option>
-                  ${sedeCfg.grados.map(g => `<option value="${g}" ${aulaEnEdicion && aulaEnEdicion.grado === g ? 'selected' : ''}>${g}</option>`).join('')}
+                  ${opcionesGrados.map(g => `<option value="${g}" ${aulaEnEdicion && aulaEnEdicion.grado === g ? 'selected' : ''}>${g}</option>`).join('')}
                 </select>
               </div>
               <div>
                 <label class="block text-[11px] font-bold text-slate-700 mb-1">Ingreso Aula (opcional)</label>
                 <input id="inpIngresoAula" type="time"
-                  value="${aulaEnEdicion && aulaEnEdicion.horarioPersonalizado ? aulaEnEdicion.horarioPersonalizado.horaIngreso : ''}"
+                  value="${aulaEnEdicion && aulaEnEdicion.horarioPersonalizado ? aulaEnEdicion.horarioPersonalizado.horaIngreso : (aulaEnEdicion && aulaEnEdicion.horaIngreso ? aulaEnEdicion.horaIngreso : '')}"
                   class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-mono" />
               </div>
               <div>
                 <label class="block text-[11px] font-bold text-slate-700 mb-1">Salida Aula (opcional)</label>
                 <input id="inpSalidaAula" type="time"
-                  value="${aulaEnEdicion && aulaEnEdicion.horarioPersonalizado ? aulaEnEdicion.horarioPersonalizado.horaSalida : ''}"
+                  value="${aulaEnEdicion && aulaEnEdicion.horarioPersonalizado ? aulaEnEdicion.horarioPersonalizado.horaSalida : (aulaEnEdicion && aulaEnEdicion.horaSalida ? aulaEnEdicion.horaSalida : '')}"
                   class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-mono" />
               </div>
               <div class="flex items-end gap-2">
@@ -1592,19 +1612,21 @@
               </div>
             </form>
 
-            <div class="flex flex-wrap gap-2">
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
               ${aulasUnicas.length ? aulasUnicas.map(a => `
-                <div class="p-3.5 rounded-xl border border-slate-200 bg-white flex items-center justify-between gap-2">
-                  <div>
-                    <div class="text-xs font-extrabold text-slate-900">
+                <div class="p-3.5 rounded-xl border border-slate-200 bg-white flex items-center justify-between gap-2 shadow-2xs">
+                  <div class="min-w-0">
+                    <div class="text-xs font-extrabold text-slate-900 truncate">
                       ${a.nombreAula}
                       <span class="text-blue-700 font-semibold">[${a.nivel || 'Primaria'}]</span>
-                      ${a.grado ? `<span class="text-slate-600 font-semibold">(${a.grado})</span>` : ''}
+                    </div>
+                    <div class="text-[11px] text-slate-600 font-semibold mt-0.5">
+                      ${a.grado || 'General / Sin grado fijo'}
                     </div>
                     <div class="text-[11px] text-slate-500 mt-0.5">
-                      ${a.horaIngreso ? `Ingreso ${a.horaIngreso}` : 'Sin ingreso'}
+                      ${a.horaIngreso ? `Ingreso ${a.horaIngreso}` : 'Horario nivel'}
                       ${a.horaSalida ? ` • Salida ${a.horaSalida}` : ''}
-                      • <strong>${a.cantidadAlumnos}</strong> alumno(s)
+                      • <strong>${a.cantidadAlumnos || 0}</strong> alumno(s)
                     </div>
                   </div>
                   <div class="flex items-center gap-1.5 shrink-0">
@@ -1612,15 +1634,16 @@
                     <button type="button" data-del-aula="${a.idAula}" class="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold text-[11px]">Eliminar</button>
                   </div>
                 </div>
-              `).join('') : `<p class="text-xs text-slate-400">No hay aulas permanentes creadas en esta sede.</p>`}
+              `).join('') : `<p class="text-xs text-slate-400 col-span-full py-2">No hay aulas o secciones creadas en ${sedeCfg.nombreSede}.</p>`}
             </div>
           </div>
 
+          <!-- SECCIÓN 2: CARGA INDIVIDUAL Y MASIVA DE ALUMNOS -->
           <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div class="space-y-4 h-fit">
               <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
                 <div class="flex items-center justify-between gap-2 mb-1">
-                  <h2 class="text-base font-extrabold text-slate-900">Carga de Alumnos</h2>
+                  <h2 class="text-base font-extrabold text-slate-900">Carga Individual de Alumnos</h2>
                   <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-100 text-blue-800">${sedeCfg.codigoSede}</span>
                 </div>
                 <p class="text-xs text-slate-500 mb-4">Día <strong>${appState.fechaOperativa}</strong> &bull; Se cargan como <strong>PRESENTE</strong>.</p>
@@ -1633,10 +1656,10 @@
                   </div>
 
                   <div>
-                    <label class="block text-xs font-bold text-slate-700 mb-1">Grado</label>
+                    <label class="block text-xs font-bold text-slate-700 mb-1">Grado / Sección</label>
                     <select id="inpGradoAlumno" required
                       class="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-blue-600">
-                      ${sedeCfg.grados.map(g => `<option value="${g}">${g}</option>`).join('')}
+                      ${opcionesGrados.map(g => `<option value="${g}">${g}</option>`).join('')}
                     </select>
                   </div>
 
@@ -1658,17 +1681,18 @@
 
               <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
                 <h3 class="text-sm font-extrabold text-slate-900 mb-1">Carga Masiva desde Excel</h3>
-                <p class="text-xs text-slate-500 mb-3">Columnas esperadas: <strong>Nombre Alumno</strong>, <strong>Grado</strong> y <strong>Aula</strong> (la lista cargada puede migrar de un día a otro).</p>
+                <p class="text-xs text-slate-500 mb-3">Columnas esperadas: <strong>Nombre Alumno</strong>, <strong>Grado</strong> y <strong>Aula</strong>.</p>
                 <input id="excelAlumnosInput" type="file" accept=".xlsx,.xls,.csv"
                   class="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-emerald-50 file:text-emerald-800 hover:file:bg-emerald-100 cursor-pointer" />
               </div>
             </div>
 
+            <!-- SECCIÓN 3: TABLA DE ALUMNOS DE LA SEDE -->
             <div class="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
               <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
                 <div>
                   <h3 class="text-base font-extrabold text-slate-900">Lista de Alumnos — ${sedeCfg.nombreSede}</h3>
-                  <p class="text-xs text-slate-500">La misma lista migra al día siguiente con estado <strong>PRESENTE</strong> o puede eliminarse si es necesario.</p>
+                  <p class="text-xs text-slate-500">La misma lista migra al día siguiente con estado <strong>PRESENTE</strong>.</p>
                 </div>
                 <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-700">${alumnosSede.length} alumno(s)</span>
               </div>
@@ -1678,7 +1702,7 @@
                   <thead class="bg-slate-50">
                     <tr>
                       <th class="px-4 py-2.5 text-left font-bold text-slate-600">Nombre Alumno</th>
-                      <th class="px-4 py-2.5 text-left font-bold text-slate-600">Grado</th>
+                      <th class="px-4 py-2.5 text-left font-bold text-slate-600">Grado / Sección</th>
                       <th class="px-4 py-2.5 text-left font-bold text-slate-600">Aula</th>
                       <th class="px-4 py-2.5 text-right font-bold text-slate-600">Eliminar</th>
                     </tr>
@@ -1713,100 +1737,94 @@
 
       bindAdminSedeSelector(container);
 
-      document.getElementById('aulaSedeForm').addEventListener('submit', e => {
-        e.preventDefault();
-        const nombreAula = document.getElementById('inpNombreAula').value.trim();
-        const grado = document.getElementById('inpGradoAula').value;
-        if (!nombreAula) return;
+      const aulaForm = container.querySelector('#aulaSedeForm');
+      if (aulaForm) {
+        aulaForm.addEventListener('submit', e => {
+          e.preventDefault();
+          const nombreAula = container.querySelector('#inpNombreAula').value.trim();
+          const grado = container.querySelector('#inpGradoAula').value;
+          if (!nombreAula) return;
 
-        const nivelSeleccionado = document.getElementById('inpNivelAula').value || getNivelDeGrado(grado);
-        const ingAula = document.getElementById('inpIngresoAula').value;
-        const salAula = document.getElementById('inpSalidaAula').value;
-        const horaIngreso = ingAula || '';
-        const horaSalida = salAula || '';
-        const horarioPersonalizado = (ingAula && salAula)
-          ? { horaIngreso: ingAula, horaSalida: salAula, diasActivos: 'Lunes a Viernes' }
-          : null;
+          const nivelSeleccionado = container.querySelector('#inpNivelAula').value || getNivelDeGrado(grado);
+          const ingAula = container.querySelector('#inpIngresoAula').value;
+          const salAula = container.querySelector('#inpSalidaAula').value;
+          const horaIngreso = ingAula || '';
+          const horaSalida = salAula || '';
+          const horarioPersonalizado = (ingAula && salAula)
+            ? { horaIngreso: ingAula, horaSalida: salAula, diasActivos: 'Lunes a Viernes' }
+            : null;
 
-        if (editingAulaId) {
-          let aulaObj = appState.tbl_aulas_permanentes.find(x => x.idAula === editingAulaId && x.codigoSede === sedeCode);
-          if (!aulaObj) {
-            const refUnica = aulasUnicas.find(x => x.idAula === editingAulaId);
-            if (refUnica) {
-              aulaObj = {
-                idAula: refUnica.idAula,
-                codigoSede: sedeCode,
-                nombreAula: refUnica.nombreAula,
-                nivel: refUnica.nivel || nivelSeleccionado,
-                grado: refUnica.grado || grado,
-                horaIngreso,
-                horaSalida,
-                horarioPersonalizado
-              };
-              appState.tbl_aulas_permanentes.push(aulaObj);
-            }
-          }
-          if (aulaObj) {
-            const anteriorNombre = aulaObj.nombreAula;
-            aulaObj.nombreAula = nombreAula;
-            aulaObj.nivel = nivelSeleccionado;
-            aulaObj.grado = grado;
-            aulaObj.horaIngreso = horaIngreso;
-            aulaObj.horaSalida = horaSalida;
-            aulaObj.horarioPersonalizado = horarioPersonalizado;
-            appState.tbl_alumnos.forEach(al => {
-              if (al.codigoSede === sedeCode && al.aula === anteriorNombre) {
-                al.aula = nombreAula;
+          if (editingAulaId) {
+            let aulaObj = appState.tbl_aulas_permanentes.find(x => x.idAula === editingAulaId && x.codigoSede === sedeCode);
+            if (!aulaObj) {
+              const refUnica = aulasUnicas.find(x => x.idAula === editingAulaId);
+              if (refUnica) {
+                aulaObj = {
+                  idAula: refUnica.idAula,
+                  codigoSede: sedeCode,
+                  nombreAula: refUnica.nombreAula,
+                  nivel: refUnica.nivel || nivelSeleccionado,
+                  grado: refUnica.grado || grado,
+                  horaIngreso,
+                  horaSalida,
+                  horarioPersonalizado
+                };
+                appState.tbl_aulas_permanentes.push(aulaObj);
               }
-            });
-            deduplicarAulasEnEstado(appState);
-            syncTableEvent('UPDATE_AULA_PERMANENTE', { aula: aulaObj });
-            showToast(`Aula permanente actualizada a "${nombreAula}" (${nivelSeleccionado}).`);
-          }
-          editingAulaId = null;
-        } else {
-          const claveNueva = normalizarClaveAulaGrupo(sedeCode, nombreAula, grado);
-          const existenteIdx = (appState.tbl_aulas_permanentes || []).findIndex(
-            x => normalizarClaveAulaGrupo(x.codigoSede, x.nombreAula, x.grado || '') === claveNueva
-          );
-          let aulaGuardada;
-          if (existenteIdx >= 0) {
-            aulaGuardada = Object.assign(
-              {},
-              appState.tbl_aulas_permanentes[existenteIdx],
-              {
+            }
+            if (aulaObj) {
+              const anteriorNombre = aulaObj.nombreAula;
+              aulaObj.nombreAula = nombreAula;
+              aulaObj.nivel = nivelSeleccionado;
+              aulaObj.grado = grado;
+              aulaObj.horaIngreso = horaIngreso;
+              aulaObj.horaSalida = horaSalida;
+              aulaObj.horarioPersonalizado = horarioPersonalizado;
+              appState.tbl_alumnos.forEach(al => {
+                if (al.codigoSede === sedeCode && al.aula === anteriorNombre) {
+                  al.aula = nombreAula;
+                }
+              });
+              deduplicarAulasEnEstado(appState);
+              syncTableEvent('UPDATE_AULA_PERMANENTE', { aula: aulaObj });
+              showToast(`Aula permanente actualizada a "${nombreAula}" (${nivelSeleccionado}).`);
+            }
+            editingAulaId = null;
+          } else {
+            const claveNueva = normalizarClaveAulaGrupo(sedeCode, nombreAula, grado);
+            const existenteIdx = (appState.tbl_aulas_permanentes || []).findIndex(
+              x => normalizarClaveAulaGrupo(x.codigoSede, x.nombreAula, x.grado || '') === claveNueva
+            );
+            let aulaGuardada;
+            if (existenteIdx >= 0) {
+              aulaGuardada = Object.assign({}, appState.tbl_aulas_permanentes[existenteIdx], {
+                nombreAula, nivel: nivelSeleccionado, grado, horaIngreso, horaSalida, horarioPersonalizado
+              });
+              appState.tbl_aulas_permanentes[existenteIdx] = aulaGuardada;
+            } else {
+              aulaGuardada = {
+                idAula: `AULA-${sedeCode}-${Date.now().toString().slice(-5)}`,
+                codigoSede: sedeCode,
                 nombreAula,
                 nivel: nivelSeleccionado,
                 grado,
                 horaIngreso,
                 horaSalida,
                 horarioPersonalizado
-              }
-            );
-            appState.tbl_aulas_permanentes[existenteIdx] = aulaGuardada;
-          } else {
-            aulaGuardada = {
-              idAula: `AULA-${sedeCode}-${Date.now().toString().slice(-5)}`,
-              codigoSede: sedeCode,
-              nombreAula,
-              nivel: nivelSeleccionado,
-              grado,
-              horaIngreso,
-              horaSalida,
-              horarioPersonalizado
-            };
-            appState.tbl_aulas_permanentes.push(aulaGuardada);
+              };
+              appState.tbl_aulas_permanentes.push(aulaGuardada);
+            }
+            deduplicarAulasEnEstado(appState);
+            syncTableEvent('CREATE_AULA_PERMANENTE', { aula: aulaGuardada });
+            showToast(`Aula permanente "${nombreAula}" guardada en ${sedeCfg.nombreSede} (${nivelSeleccionado}).`);
           }
-          deduplicarAulasEnEstado(appState);
-          syncTableEvent('CREATE_AULA_PERMANENTE', { aula: aulaGuardada });
-          showToast(`Aula permanente "${nombreAula}" guardada en ${sedeCfg.nombreSede} (${nivelSeleccionado}).`);
-        }
 
-        saveState();
-        renderCurrentTab();
-      });
+          saveState();
+          renderCurrentTab();
+        });
+      }
 
-      const cancelBtn = document.getElementById('cancelEditAulaBtn');
+      const cancelBtn = container.querySelector('#cancelEditAulaBtn');
       if (cancelBtn) {
         cancelBtn.addEventListener('click', () => {
           editingAulaId = null;
@@ -1829,43 +1847,45 @@
         btn.addEventListener('click', () => eliminarAlumnoSede(btn.dataset.delAlumno));
       });
 
-      document.getElementById('cargaAlumnoSedeForm').addEventListener('submit', e => {
-        e.preventDefault();
-        const nombreAlumno = document.getElementById('inpNombreAlumno').value.trim();
-        const grado = document.getElementById('inpGradoAlumno').value;
-        const aula = document.getElementById('inpAulaAlumno').value;
-        if (!nombreAlumno || !grado || !aula) return;
+      const cargaForm = container.querySelector('#cargaAlumnoSedeForm');
+      if (cargaForm) {
+        cargaForm.addEventListener('submit', e => {
+          e.preventDefault();
+          const nombreAlumno = container.querySelector('#inpNombreAlumno').value.trim();
+          const grado = container.querySelector('#inpGradoAlumno').value;
+          const aula = container.querySelector('#inpAulaAlumno').value;
+          if (!nombreAlumno || !grado || !aula) return;
 
-        const codigoAlumno = `ALU-${sedeCode}-${Date.now().toString().slice(-4)}`;
-        const nuevoAlumno = {
-          codigoAlumno,
-          codigoSede: sedeCode,
-          nombreSede: sedeCfg.nombreSede,
-          nombreAlumno,
-          grado,
-          aula,
-          asistencia: ASISTENCIA.PRESENTE,
-          etapaFlujo: FLOW_STEP.PENDIENTE,
-          horaNotifAula: '—',
-          horaConfirmAula: '—',
-          horaFinProceso: '—',
-          alarmaActiva: false,
-          fechaDia: appState.fechaOperativa
-        };
+          const nuevoAlumno = {
+            codigoAlumno: `ALU-${sedeCode}-${Date.now().toString().slice(-4)}`,
+            codigoSede: sedeCode,
+            nombreSede: sedeCfg.nombreSede,
+            nombreAlumno,
+            grado,
+            aula,
+            asistencia: ASISTENCIA.PRESENTE,
+            etapaFlujo: FLOW_STEP.PENDIENTE,
+            horaNotifAula: '—',
+            horaConfirmAula: '—',
+            horaFinProceso: '—',
+            alarmaActiva: false,
+            fechaDia: appState.fechaOperativa
+          };
 
-        appState.tbl_alumnos.push(nuevoAlumno);
-        saveState();
-        syncTableEvent('ADD_ALUMNO_SEDE', { alumno: nuevoAlumno });
-        renderCurrentTab();
-        showToast(`Alumno "${nombreAlumno}" agregado como PRESENTE en ${aula}.`);
-      });
+          appState.tbl_alumnos.push(nuevoAlumno);
+          saveState();
+          syncTableEvent('ADD_ALUMNO_SEDE', { alumno: nuevoAlumno });
+          renderCurrentTab();
+          showToast(`Alumno "${nombreAlumno}" agregado como PRESENTE en ${aula}.`);
+        });
+      }
 
-      const excelInput = document.getElementById('excelAlumnosInput');
+      const excelInput = container.querySelector('#excelAlumnosInput');
       if (excelInput) {
         excelInput.addEventListener('change', e => {
           const file = e.target.files && e.target.files[0];
           if (file) {
-            importarAlumnosDesdeExcel(file, sedeCode, sedeCfg.nombreSede, aulasSede);
+            importarAlumnosDesdeExcel(file, sedeCode, sedeCfg.nombreSede, aulasUnicas);
           }
         });
       }
