@@ -1290,7 +1290,7 @@ function getSedeConfig(code) {
       });
     }
 
-    function enterApp(acc) {
+   function enterApp(acc) {
       ensureDayRollover(appState);
       ensureStateExtensions(appState);
 
@@ -1356,7 +1356,7 @@ function getSedeConfig(code) {
       startCloudSyncLoop();
       pullStateFromCloud(false);
     }
-
+    
     function tienePermisoUsuario(userObj, permisoKey) {
       if (!userObj) return false;
       if (userObj.perfil === 'ADMINISTRADOR') return true;
