@@ -1526,7 +1526,7 @@
       const sedeCfg = getSedeConfig(sedeCode);
       const aulasSede = getAulasPermanentesDeSede(sedeCode);
       const aulasUnicas = getAulasUnicasPorGrupo(sedeCode, appState);
-      const alumnosSede = appState.tbl_alumnos.filter(a => a.codigoSede === sedeCode);
+      //const alumnosSede = appState.tbl_alumnos.filter(a => a.codigoSede === sedeCode);
       const aulaEnEdicion = editingAulaId ? aulasSede.find(x => x.idAula === editingAulaId) : null;
 
       container.innerHTML = `
@@ -2800,7 +2800,7 @@
     function renderPerfilesYProgramacionesAdmin(container) {
       ensureStateExtensions(appState);
 
-      const aulasSede = getAulasUnicasPorGrupo(sedeCode, appState);
+      //const aulasSede = getAulasUnicasPorGrupo(sedeCode, appState);
 
 
       const esAdminGlobal = currentUser && currentUser.perfil === 'ADMINISTRADOR';
