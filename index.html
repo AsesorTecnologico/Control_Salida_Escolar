@@ -108,24 +108,11 @@
     };
 
     const FLOW_STEP = {
-      PENDIENTE: 'PENDIENTE',                 // 🟡 Solicitud enviada al aula
-      EN_ATENCION: 'EN_ATENCION',             // 🔵 Solicitud recibida por el tutor del aula
-      EN_CAMINO: 'EN_CAMINO',                 // 🟠 Estudiante enviado hacia la puerta
-      SALIDA_CONFIRMADA: 'SALIDA_CONFIRMADA', // 🟢 Estudiante entregado y salida registrada
-      CANCELADO: 'CANCELADO'                  // 🔴 Solicitud anulada
+      PENDIENTE: 'PENDIENTE_PUERTA',
+      NOTIFICADO_AULA: 'NOTIFICADO_A_AULA',
+      CONFIRMADO_AULA: 'EN_CAMINO_A_PUERTA',
+      FINALIZADO: 'PROCESO_TERMINADO'
     };
-
-    function getEtapaBadge(etapa, alarmaActiva) {
-      const map = {
-        PENDIENTE:         { cls: alarmaActiva ? 'bg-amber-200 text-amber-950 border border-amber-400' : 'bg-amber-100 text-amber-900 border border-amber-300', txt: '🟡 Pendiente' },
-        EN_ATENCION:       { cls: 'bg-blue-100 text-blue-900 border border-blue-300',        txt: '🔵 En atención' },
-        EN_CAMINO:         { cls: 'bg-orange-100 text-orange-900 border border-orange-300',  txt: '🟠 En camino' },
-        SALIDA_CONFIRMADA: { cls: 'bg-emerald-100 text-emerald-900 border border-emerald-300', txt: '🟢 Salida confirmada' },
-        CANCELADO:         { cls: 'bg-rose-100 text-rose-900 border border-rose-300',        txt: '🔴 Cancelado' }
-      };
-      const cfg = map[etapa] || { cls: 'bg-slate-100 text-slate-600', txt: 'Sin solicitud' };
-      return `<span class="px-2.5 py-1 rounded-full text-[11px] font-bold whitespace-nowrap ${cfg.cls}">${cfg.txt}</span>`;
-    }
 
     const SEDES_Y_GRADOS = [
       { codigoSede: 'S01', nombreSede: 'S01 - CAJAMARCA', sheetTab: 'S01_CAJAMARCA', niveles: ['Inicial', 'Primaria'], grados: ['Inicial 3 Años', 'Inicial 4 Años', 'Inicial 5 Años', '1° Grado A', '2° Grado A', '3° Grado A', '4° Grado B', '5° Grado A', '6° Grado A'] },
@@ -179,14 +166,9 @@
 
     const SEDE_MAP = Object.fromEntries(SEDES_Y_GRADOS.map(s => [s.codigoSede, s]));
 
-    function normalizarSedeCode(val) {
-  return String(val || '').trim().toUpperCase();
-}
-
-function getSedeConfig(code) {
-  const norm = normalizarSedeCode(code);
-  return SEDE_MAP[norm] || SEDES_Y_GRADOS[0];
-}
+    function getSedeConfig(code) {
+      return SEDE_MAP[code] || SEDES_Y_GRADOS[0];
+    }
 
     function buildAccessProfilesForSedes() {
       const profiles = [
@@ -228,6 +210,8 @@ function getSedeConfig(code) {
 
       return profiles;
     }
+
+    startCloudSyncLoop();
 
     (function populateLoginSedeSelect() {
       const sel = document.getElementById('loginSede');
@@ -303,36 +287,6 @@ function getSedeConfig(code) {
         } else {
           runNotes();
         }
-      } catch (_) {}
-    }
-
-    let alertaVozSilenciada = false;
-    let ultimoAvisoVozMs = 0;
-
-    function dispararAvisoAlertaAlternativo(cantidadAlertas) {
-      if (cantidadAlertas > 0) {
-        document.title = `(${cantidadAlertas}) Alerta Aula — AulaSalida Smart`;
-      } else {
-        document.title = 'AulaSalida Smart — Flujo de Salida Escolar';
-        return;
-      }
-
-      if (alertaVozSilenciada) return;
-      if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-
-      const ahora = Date.now();
-      if (ahora - ultimoAvisoVozMs < 8000) return;
-      ultimoAvisoVozMs = ahora;
-
-      try {
-        window.speechSynthesis.cancel();
-        const texto = cantidadAlertas === 1
-          ? 'Atención en aula: hay un alumno notificado desde puerta.'
-          : `Atención en aula: hay ${cantidadAlertas} alumnos notificados desde puerta.`;
-        const utterance = new SpeechSynthesisUtterance(texto);
-        utterance.lang = 'es-PE';
-        utterance.rate = 1.05;
-        window.speechSynthesis.speak(utterance);
       } catch (_) {}
     }
 
@@ -534,25 +488,21 @@ function getSedeConfig(code) {
 
     function migrarListaAlumnosParaSiguienteDia(stateObj, nuevaFecha) {
       const targetDate = nuevaFecha || getNextDayISO(stateObj.fechaOperativa);
-      stateObj.tbl_alumnos = stateObj.tbl_alumnos.map(a => {
-        const baseAlumno = {
-          codigoAlumno: a.codigoAlumno,
-          codigoSede: a.codigoSede,
-          nombreSede: a.nombreSede,
-          nombreAlumno: a.nombreAlumno,
-          grado: a.grado,
-          aula: a.aula,
-          asistencia: ASISTENCIA.PRESENTE,
-          etapaFlujo: FLOW_STEP.PENDIENTE,
-          horaNotifAula: '—',
-          horaConfirmAula: '—',
-          horaFinProceso: '—',
-          alarmaActiva: false,
-          fechaDia: targetDate
-        };
-        const tutores = resolverTutoresDeAlumno(baseAlumno, stateObj);
-        return Object.assign(baseAlumno, tutores);
-      });
+      stateObj.tbl_alumnos = stateObj.tbl_alumnos.map(a => ({
+        codigoAlumno: a.codigoAlumno,
+        codigoSede: a.codigoSede,
+        nombreSede: a.nombreSede,
+        nombreAlumno: a.nombreAlumno,
+        grado: a.grado,
+        aula: a.aula,
+        asistencia: ASISTENCIA.PRESENTE,
+        etapaFlujo: FLOW_STEP.PENDIENTE,
+        horaNotifAula: '—',
+        horaConfirmAula: '—',
+        horaFinProceso: '—',
+        alarmaActiva: false,
+        fechaDia: targetDate
+      }));
       stateObj.tbl_notificaciones_aula = [];
       stateObj.tbl_salidas_estudiantes = [];
       stateObj.fechaOperativa = targetDate;
@@ -571,10 +521,31 @@ function getSedeConfig(code) {
     }
 
     function loadState() {
-      const fresh = buildFreshTablesState();
-      ensureStateExtensions(fresh);
-      ensureDayRollover(fresh);
-      return fresh;
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return ensureStateExtensions(buildFreshTablesState());
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed.tbl_alumnos) || !Array.isArray(parsed.accessProfiles)) {
+          return ensureStateExtensions(buildFreshTablesState());
+        }
+        if (!Array.isArray(parsed.tbl_aulas_permanentes)) {
+          parsed.tbl_aulas_permanentes = buildDefaultAulasPermanentes();
+        }
+        if (!parsed.horarioGlobal) {
+          parsed.horarioGlobal = buildDefaultHorarioGlobal();
+        }
+        if (!parsed.horariosPorNivel) {
+          parsed.horariosPorNivel = buildDefaultHorariosPorNivel();
+        }
+        if (!parsed.horariosPorSede) {
+          parsed.horariosPorSede = buildDefaultHorariosPorSede(parsed.horarioGlobal);
+        }
+        ensureStateExtensions(parsed);
+        ensureDayRollover(parsed);
+        return parsed;
+      } catch (e) {
+        return ensureStateExtensions(buildFreshTablesState());
+      }
     }
 
     function getSyncBucketId() {
@@ -619,6 +590,8 @@ function getSedeConfig(code) {
       );
       return list;
     }
+
+    
 
     function hasMeaningfulDiff(a, b) {
       if (!a || !b) return true;
@@ -688,6 +661,11 @@ function getSedeConfig(code) {
       )) || hasTypedFormValues();
     }
 
+    
+
+    let pushDebounceTimer = null;
+    let pendingCloudAction = { name: 'SYNC_STATE', extra: {} };
+
     function ensureStateExtensions(st) {
       if (!st || typeof st !== 'object') return st;
       if (!Array.isArray(st.accessProfiles)) {
@@ -710,28 +688,7 @@ function getSedeConfig(code) {
         st.tbl_programaciones_tutor = [];
       }
       deduplicarAulasEnEstado(st);
-      sincronizarAsociacionAlumnosTutores(st);
-
-
-      if (Array.isArray(st.tbl_alumnos)) {
-    st.tbl_alumnos.forEach(a => {
-      a.codigoSede = normalizarSedeCode(a.codigoSede);
-    });
-  }
-  if (Array.isArray(st.tbl_aulas_permanentes)) {
-    st.tbl_aulas_permanentes.forEach(au => {
-      au.codigoSede = normalizarSedeCode(au.codigoSede);
-    });
-  }
-  if (Array.isArray(st.tbl_programaciones_tutor)) {
-    st.tbl_programaciones_tutor.forEach(pr => {
-      pr.codigoSede = normalizarSedeCode(pr.codigoSede);
-    });
-  }
-
-
       return st;
-      
     }
 
     window.addEventListener('focus', () => {
@@ -746,7 +703,8 @@ function getSedeConfig(code) {
       }
     });
 
-    function mergeAlumnosPreservingProgress(currentList = [], incomingList = [], fechaActual = '') {
+   
+   function mergeAlumnosPreservingProgress(currentList = [], incomingList = [], fechaActual = '') {
       if (!Array.isArray(incomingList) || incomingList.length === 0) {
         return Array.isArray(currentList) ? currentList : [];
       }
@@ -757,9 +715,6 @@ function getSedeConfig(code) {
       const currentByCode = new Map(
         currentList.map(a => [`${a.codigoSede || ''}::${a.codigoAlumno || ''}`, a])
       );
-      const incomingByCode = new Map(
-        incomingList.map(a => [`${a.codigoSede || ''}::${a.codigoAlumno || ''}`, a])
-      );
 
       const rankEtapa = etapa => {
         if (etapa === FLOW_STEP.FINALIZADO) return 3;
@@ -768,11 +723,12 @@ function getSedeConfig(code) {
         return 0;
       };
 
-      const mergedAll = incomingList.map(inc => {
+      return incomingList.map(inc => {
         const key = `${inc.codigoSede || ''}::${inc.codigoAlumno || ''}`;
         const cur = currentByCode.get(key);
         if (!cur) return inc;
 
+        // Si ambos son del mismo día operativo, evita perder avance de etapa/alarma/horas
         const mismoDia = (cur.fechaDia || fechaActual) === (inc.fechaDia || fechaActual);
         if (!mismoDia) return inc;
 
@@ -804,15 +760,6 @@ function getSedeConfig(code) {
 
         return merged;
       });
-
-      currentList.forEach(cur => {
-        const key = `${cur.codigoSede || ''}::${cur.codigoAlumno || ''}`;
-        if (!incomingByCode.has(key)) {
-          mergedAll.push(cur);
-        }
-      });
-
-      return mergedAll;
     }
 
     function normalizeSyncedState(parsed, fallback = null) {
@@ -861,10 +808,11 @@ function getSedeConfig(code) {
       return parsed;
     }
 
-    function applyIncomingState(incomingRaw, sourceLabel = 'SHEETS', forceApply = false) {
+    function applyIncomingState(incomingRaw, sourceLabel = 'Remoto', forceApply = false) {
       const currentTs = Number((appState && appState._updatedAt) || 0);
       const rawTs = Number((incomingRaw && incomingRaw._updatedAt) || 0);
 
+      // Ignora snapshots remotos claramente más antiguos salvo que se fuerce
       if (!forceApply && currentTs > 0 && rawTs > 0 && rawTs < currentTs) {
         return false;
       }
@@ -883,12 +831,13 @@ function getSedeConfig(code) {
         if (!incoming.fechaOperativa) incoming.fechaOperativa = getTodayISO();
 
         appState = incoming;
-        syncCurrentUserFromState();
         lastPushedSerialized = JSON.stringify(appState);
+        try {
+          localStorage.setItem(STORAGE_KEY, lastPushedSerialized);
+        } catch (_) {}
 
         updateHeaderBadges();
         if (currentUser) {
-          renderTabs(getTabsForRole(currentUser.perfil));
           syncContinuousAlarmLoop();
           const isEditingText = (typeof isTypingInFormField === 'function')
             ? isTypingInFormField()
@@ -915,6 +864,19 @@ function getSedeConfig(code) {
         const prevTs = Number(st._updatedAt || 0);
         const nowTs = Date.now();
         st._updatedAt = nowTs > prevTs ? nowTs : prevTs + 1;
+      }
+
+      const serialized = JSON.stringify(st);
+      try {
+        localStorage.setItem(STORAGE_KEY, serialized);
+      } catch (_) {}
+
+      if (!isApplyingRemoteState) {
+        if (syncChannel) {
+          try {
+            syncChannel.postMessage({ type: 'STATE_UPDATED', state: st });
+          } catch (_) {}
+        }
         pushStateToCloud(st, actionName, extraPayload);
       }
     }
@@ -980,40 +942,23 @@ function getSedeConfig(code) {
 
     let appState = loadState();
     startCloudSyncLoop();
-
-    if (window.location.search && window.location.search.includes('chkPerfAula=')) {
-      window.history.replaceState({}, document.title, window.location.pathname);
-    }
-
     let currentUser = null;
     let activeTab = '';
     let selectedSedeForAdmin = SEDES_Y_GRADOS[0].codigoSede;
     let editingAulaId = null;
-    let tutorAulaGradoFilter = '';
-    let tutorAulaAulaFilter = '';
-    let tutorAulaSearchFilter = '';
-    let tutorPuertaSearchFilter = '';
     let tutorPuertaApellidoQuery = '';
     let tutorPuertaGradoFilter = '';
     let tutorPuertaAulaFilter = '';
-
     let tutorPuertaSelectedIds = new Set();
 
     function getActiveSedeCode() {
-  if (!currentUser) return SEDES_Y_GRADOS[0].codigoSede;
-  if (currentUser.perfil === 'ADMINISTRADOR') {
-    const code = normalizarSedeCode(selectedSedeForAdmin);
-    return (code && SEDE_MAP[code]) ? code : SEDES_Y_GRADOS[0].codigoSede;
-  }
-  return normalizarSedeCode(currentUser.codigoSede);
-}
+      if (!currentUser) return SEDES_Y_GRADOS[0].codigoSede;
+      return currentUser.perfil === 'ADMINISTRADOR' ? selectedSedeForAdmin : currentUser.codigoSede;
+    }
 
     function getAulasPermanentesDeSede(sedeCode) {
-  const target = normalizarSedeCode(sedeCode);
-  return (appState.tbl_aulas_permanentes || []).filter(
-    a => normalizarSedeCode(a.codigoSede) === target
-  );
-}
+      return appState.tbl_aulas_permanentes.filter(a => a.codigoSede === sedeCode);
+    }
 
     function normalizarClaveAulaGrupo(codigoSede, nombreAula, grado = '') {
       const s = String(codigoSede || '').trim().toUpperCase();
@@ -1055,7 +1000,6 @@ function getSedeConfig(code) {
             nombreAula,
             nivel: item.nivel || 'Primaria',
             grado,
-            seccion: item.seccion || '',
             horaIngreso: item.horaIngreso || item.ingresoAula || '',
             horaSalida: item.horaSalida || item.salidaAula || '',
             cantidadAlumnos: conteoPorClave.get(clave) || 0
@@ -1064,7 +1008,6 @@ function getSedeConfig(code) {
           const prev = mapaUnico.get(clave);
           prev.nivel = prev.nivel || item.nivel || 'Primaria';
           prev.grado = prev.grado || grado;
-          prev.seccion = prev.seccion || item.seccion || '';
           prev.horaIngreso = prev.horaIngreso || item.horaIngreso || item.ingresoAula || '';
           prev.horaSalida = prev.horaSalida || item.horaSalida || item.salidaAula || '';
           prev.cantidadAlumnos = conteoPorClave.get(clave) || prev.cantidadAlumnos || 0;
@@ -1080,7 +1023,6 @@ function getSedeConfig(code) {
             nombreAula,
             nivel: 'Primaria',
             grado: grado || '',
-            seccion: '',
             horaIngreso: '',
             horaSalida: '',
             cantidadAlumnos: cant
@@ -1110,27 +1052,23 @@ function getSedeConfig(code) {
       return st;
     }
 
-    document.getElementById('loginForm').addEventListener('submit', async e => {
+    document.getElementById('loginForm').addEventListener('submit', e => {
       e.preventDefault();
       const selectedSede = document.getElementById('loginSede').value;
       const u = document.getElementById('loginUser').value.trim().toLowerCase();
       const p = document.getElementById('loginPass').value;
       const errEl = document.getElementById('loginError');
 
-      errEl.textContent = 'Validando con la hoja de cálculo...';
-      errEl.classList.remove('hidden');
-
-      await pullStateFromCloud(true);
-
       const acc = appState.accessProfiles.find(a => {
         if (a.estado !== 'ACTIVO') return false;
-        if (String(a.usuario || '').toLowerCase() !== u || a.clave !== p) return false;
+        if (a.usuario.toLowerCase() !== u || a.clave !== p) return false;
         if (a.perfil === 'ADMINISTRADOR') return selectedSede === 'TODAS' || selectedSede === a.codigoSede;
-        return normalizarSedeCode(a.codigoSede) === normalizarSedeCode(selectedSede);
+        return a.codigoSede === selectedSede;
       });
 
       if (!acc) {
         errEl.textContent = 'Credenciales o sede inválidas para el perfil seleccionado.';
+        errEl.classList.remove('hidden');
         return;
       }
       errEl.classList.add('hidden');
@@ -1163,9 +1101,9 @@ function getSedeConfig(code) {
         stopContinuousAlarmLoop();
         currentUser = null;
         editingAulaId = null;
+        tutorPuertaApellidoQuery = '';
         tutorPuertaGradoFilter = '';
         tutorPuertaAulaFilter = '';
-        tutorPuertaApellidoQuery = '';
         tutorPuertaSelectedIds.clear();
         document.getElementById('appShell').classList.add('hidden');
         document.getElementById('loginScreen').classList.remove('hidden');
@@ -1173,7 +1111,8 @@ function getSedeConfig(code) {
       });
     }
 
-    async function pullStateFromCloud(forceApply = false) {
+
+async function pullStateFromCloud(forceApply = false) {
       if (activeSyncInFlight) return false;
       activeSyncInFlight = true;
       const endpoints = getSyncEndpoints();
@@ -1234,38 +1173,61 @@ function getSedeConfig(code) {
       const ep = endpoints.find(x => x.type === 'apps_script') || endpoints[0];
       if (!ep) return;
 
-      const bodyData = JSON.stringify(Object.assign({
-        action: actionName || 'SYNC_STATE',
-        state: st,
-        _updatedAt: st._updatedAt
-      }, extraPayload || {}));
+      pendingCloudAction = {
+        name: actionName || pendingCloudAction.name || 'SYNC_STATE',
+        extra: Object.assign({}, pendingCloudAction.extra, extraPayload || {})
+      };
 
-      fetch(ep.pushUrl, {
-        method: 'POST',
-        redirect: 'follow',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: bodyData
-      })
-        .then(async resp => {
-          const txt = await resp.text();
-          if (!txt || txt.trim().startsWith('<')) return;
-          const parsed = JSON.parse(txt);
-          if (parsed && parsed._updatedAt) {
-            st._updatedAt = Math.max(Number(st._updatedAt || 0), Number(parsed._updatedAt || 0));
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(st));
-          }
-          lastPushedSerialized = JSON.stringify(st);
-          lastSyncedAt = getNowHHMM();
-          syncStatusText = `Guardado en hoja (${lastSyncedAt})`;
+      clearTimeout(pushDebounceTimer);
+      pushDebounceTimer = setTimeout(() => {
+        const payloadStr = JSON.stringify(st);
+        const act = pendingCloudAction.name;
+        const ext = pendingCloudAction.extra;
+        pendingCloudAction = { name: 'SYNC_STATE', extra: {} };
+
+        const bodyData = ep.type === 'apps_script'
+          ? JSON.stringify(Object.assign({
+              action: act,
+              state: st,
+              _updatedAt: st._updatedAt
+            }, ext))
+          : payloadStr;
+
+        fetch(ep.pushUrl, {
+          method: ep.method || 'POST',
+          redirect: 'follow',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: bodyData
         })
-        .catch(() => {
-          fetch(ep.pushUrl, {
-            method: 'POST',
-            mode: 'no-cors',
-            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: bodyData
-          }).catch(() => {});
-        });
+          .then(async resp => {
+            if (!resp.ok) throw new Error('HTTP ' + resp.status);
+            const txt = await resp.text();
+            if (!txt || txt.trim().startsWith('<')) {
+              throw new Error('Respuesta HTML desde Apps Script');
+            }
+            const parsed = JSON.parse(txt);
+            if (parsed && parsed.ok === false) {
+              throw new Error(parsed.error || 'Error al guardar en hoja');
+            }
+            if (parsed && parsed._updatedAt) {
+              st._updatedAt = Math.max(Number(st._updatedAt || 0), Number(parsed._updatedAt || 0));
+              try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(st));
+              } catch (_) {}
+            }
+            lastPushedSerialized = JSON.stringify(st);
+            lastSyncedAt = getNowHHMM();
+            syncStatusText = `Guardado en hoja (${lastSyncedAt})`;
+          })
+          .catch(() => {
+            fetch(ep.pushUrl, {
+              method: 'POST',
+              mode: 'no-cors',
+              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+              body: bodyData
+            }).catch(() => {});
+          });
+      }, 100);
     }
 
     function startCloudSyncLoop() {
@@ -1274,69 +1236,13 @@ function getSedeConfig(code) {
       remoteSyncTimer = setInterval(() => {
         if (document.visibilityState === 'hidden') return;
         pullStateFromCloud(false);
-      }, 1500);
+      }, 4000);
     }
 
-    function getAulaPorDefectoUsuario(userObj) {
-      if (!userObj || !Array.isArray(userObj.aulasAsignadas)) return '';
-      return String(userObj.aulasAsignadas[0] || '').trim();
-    }
-
-    function syncCurrentUserFromState() {
-      if (!currentUser || !appState || !Array.isArray(appState.accessProfiles)) return;
-      const perfilNorm = appState.accessProfiles.find(
-        p => String(p.usuario || '').trim().toLowerCase() === String(currentUser.usuario || '').trim().toLowerCase()
-      );
-      if (!perfilNorm) return;
-
-      currentUser = Object.assign({}, currentUser, perfilNorm, {
-        codigoSede: perfilNorm.codigoSede || currentUser.codigoSede,
-        nombreSede: perfilNorm.nombreSede || currentUser.nombreSede,
-        gradoAsignado: perfilNorm.gradoAsignado || '',
-        aulasAsignadas: Array.isArray(perfilNorm.aulasAsignadas) ? perfilNorm.aulasAsignadas : [],
-        puertaAsignada: perfilNorm.puertaAsignada || '',
-        permisosAcceso: Object.assign(
-          {},
-          getDefaultPermisosPorPerfil(perfilNorm.perfil || currentUser.perfil, perfilNorm.codigoSede || currentUser.codigoSede),
-          perfilNorm.permisosAcceso || {}
-        )
-      });
-    }
-
-   function enterApp(acc) {
-      ensureDayRollover(appState);
-      ensureStateExtensions(appState);
-
-      const uNorm = String(acc.usuario || '').trim().toLowerCase();
-      const perfilNormalizado = appState.accessProfiles.find(
-        p => String(p.usuario || '').trim().toLowerCase() === uNorm
-      );
-
-      let rolFinal = (perfilNormalizado && perfilNormalizado.perfil) || acc.perfil;
-      if (uNorm.startsWith('puerta.')) rolFinal = 'TUTOR_PUERTA';
-      if (uNorm.startsWith('aula.')) rolFinal = 'TUTOR_AULA';
-
-      currentUser = Object.assign(
-        {},
-        acc,
-        perfilNormalizado || {},
-        {
-          perfil: rolFinal,
-          codigoSede: normalizarSedeCode((perfilNormalizado && perfilNormalizado.codigoSede) || acc.codigoSede),
-          nombreSede: (perfilNormalizado && perfilNormalizado.nombreSede) || acc.nombreSede,
-          // Permisos estrictos según el rol (sin cruzar acciones de Puerta y Aula)
-          permisosAcceso: getDefaultPermisosPorPerfil(
-            rolFinal,
-            (perfilNormalizado && perfilNormalizado.codigoSede) || acc.codigoSede
-          ),
-          gradoAsignado: (perfilNormalizado && perfilNormalizado.gradoAsignado) || acc.gradoAsignado || '',
-          aulasAsignadas: (perfilNormalizado && Array.isArray(perfilNormalizado.aulasAsignadas))
-            ? perfilNormalizado.aulasAsignadas
-            : (Array.isArray(acc.aulasAsignadas) ? acc.aulasAsignadas : [])
-        }
-      );
-
+    function enterApp(acc) {
+      currentUser = acc;
       editingAulaId = null;
+      ensureDayRollover(appState);
       updateHeaderBadges();
       renderHeaderActionsForRole();
 
@@ -1348,20 +1254,17 @@ function getSedeConfig(code) {
         TUTOR_AULA: 'Tutor Aula',
         ADMINISTRADOR: 'Administrador'
       };
-      document.getElementById('roleBadge').textContent = roleTitles[currentUser.perfil] || currentUser.perfil;
-      const sedeText = currentUser.codigoSede === 'TODAS' ? 'Todas las Sedes' : currentUser.nombreSede;
-      document.getElementById('userContextLabel').textContent = `${currentUser.nombre} • ${sedeText}`;
+      document.getElementById('roleBadge').textContent = roleTitles[acc.perfil] || acc.perfil;
+      const sedeText = acc.codigoSede === 'TODAS' ? 'Todas las Sedes' : acc.nombreSede;
+      document.getElementById('userContextLabel').textContent = `${acc.nombre} • ${sedeText}`;
 
-      tutorPuertaGradoFilter = '';
-      tutorPuertaAulaFilter = '';
-      tutorPuertaApellidoQuery = '';
-      tutorPuertaSelectedIds.clear();
+      ensureStateExtensions(appState);
+      const perfilNormalizado = appState.accessProfiles.find(
+        p => String(p.usuario || '').toLowerCase() === String(acc.usuario || '').toLowerCase()
+      );
+      currentUser = Object.assign({}, acc, perfilNormalizado || {});
 
-      tutorAulaGradoFilter = '';
-      tutorAulaAulaFilter = '';
-      tutorAulaSearchFilter = '';
-
-      const tabs = getTabsForRole(currentUser.perfil);
+      const tabs = getTabsForRole(acc.perfil);
       activeTab = tabs[0].id;
       renderTabs(tabs);
       renderCurrentTab();
@@ -1370,12 +1273,6 @@ function getSedeConfig(code) {
       pullStateFromCloud(false);
     }
 
-    function tienePermisoUsuario(userObj, permisoKey) {
-      if (!userObj) return false;
-      if (userObj.perfil === 'ADMINISTRADOR') return true;
-      const perms = userObj.permisosAcceso || getDefaultPermisosPorPerfil(userObj.perfil, userObj.codigoSede);
-      return !!perms[permisoKey];
-    }
 
     function puedeGestionarPerfilesYProg(userObj) {
       if (!userObj) return false;
@@ -1432,23 +1329,14 @@ function getSedeConfig(code) {
       const container = document.getElementById('mainContent');
       if (!currentUser) return;
 
-      // 1. TUTOR DE PUERTA -> Vista exclusiva: Notificar llegada al aula + Terminar proceso
       if (currentUser.perfil === 'TUTOR_PUERTA') {
         activeTab = 'tutorFlow';
-        if (typeof stopContinuousAlarmLoop === 'function') stopContinuousAlarmLoop();
+        stopContinuousAlarmLoop();
         return renderTutorGateFlow(container);
       }
-
-      // 2. TUTOR DE AULA -> Vista exclusiva: Marcar falta / presente + Indicar va a la puerta
       if (currentUser.perfil === 'TUTOR_AULA') {
         activeTab = 'aulaModule';
         return renderTutorAulaModule(container);
-      }
-
-      // 3. ADMINISTRADOR
-      if (activeTab === 'perfilesProgramaciones' && puedeGestionarPerfilesYProg(currentUser)) {
-        stopContinuousAlarmLoop();
-        return renderPerfilesYProgramacionesAdmin(container);
       }
       if (activeTab === 'cargaAlumnos') {
         stopContinuousAlarmLoop();
@@ -1462,43 +1350,38 @@ function getSedeConfig(code) {
         stopContinuousAlarmLoop();
         return renderHorarioGlobalAdmin(container);
       }
+      if (activeTab === 'perfilesProgramaciones') {
+        stopContinuousAlarmLoop();
+        return renderPerfilesYProgramacionesAdmin(container);
+      }
       stopContinuousAlarmLoop();
       return renderCargaAlumnosYAulasPorSede(container);
     }
 
     function renderAdminSedeSelectorHtml() {
-  if (!currentUser || currentUser.perfil !== 'ADMINISTRADOR') return '';
-  const activeSede = getActiveSedeCode();
-  return `
-    <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
-      <div>
-        <span class="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">Selección Individual de Sede</span>
-        <span class="text-xs text-slate-600">Mostrando información individual para <strong>${getSedeConfig(activeSede).nombreSede}</strong></span>
-      </div>
-      <select id="adminSedePicker" class="px-3.5 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs font-bold text-slate-900">
-        ${SEDES_Y_GRADOS.map(s => `<option value="${s.codigoSede}" ${s.codigoSede === activeSede ? 'selected' : ''}>${s.nombreSede}</option>`).join('')}
-      </select>
-    </div>
-  `;
-}
+      if (currentUser.perfil !== 'ADMINISTRADOR') return '';
+      return `
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <span class="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">Selección Individual de Sede</span>
+            <span class="text-xs text-slate-600">Mostrando información individual para <strong>${getSedeConfig(selectedSedeForAdmin).nombreSede}</strong></span>
+          </div>
+          <select id="adminSedePicker" class="px-3.5 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs font-bold text-slate-900">
+            ${SEDES_Y_GRADOS.map(s => `<option value="${s.codigoSede}" ${s.codigoSede === selectedSedeForAdmin ? 'selected' : ''}>${s.nombreSede}</option>`).join('')}
+          </select>
+        </div>
+      `;
+    }
 
     function bindAdminSedeSelector(container) {
-  const picker = container.querySelector('#adminSedePicker');
-  if (!picker) return;
-  picker.addEventListener('change', () => {
-    const nuevaSede = normalizarSedeCode(picker.value);
-    selectedSedeForAdmin = nuevaSede;
-    selectedSedePerfilesAdmin = nuevaSede;
-    selectedSedeHorarioEdit = nuevaSede;
-    editingAulaId = null;
-    tutorPuertaGradoFilter = '';
-    tutorPuertaAulaFilter = '';
-    tutorPuertaApellidoQuery = '';
-    tutorAulaGradoFilter = '';
-    tutorAulaAulaFilter = '';
-    renderCurrentTab();
-  });
-}
+      const picker = container.querySelector('#adminSedePicker');
+      if (!picker) return;
+      picker.addEventListener('change', () => {
+        selectedSedeForAdmin = picker.value;
+        editingAulaId = null;
+        renderCurrentTab();
+      });
+    }
 
     function eliminarAlumnoSede(codigoAlumno) {
       const sedeCode = getActiveSedeCode();
@@ -1584,7 +1467,6 @@ function getSedeConfig(code) {
             agregados++;
           });
 
-          sincronizarAsociacionAlumnosTutores(appState);
           saveState();
           syncTableEvent('IMPORT_EXCEL_ALUMNOS', { codigoSede: sedeCode, agregados, fechaDia: appState.fechaOperativa });
           renderCurrentTab();
@@ -1601,13 +1483,7 @@ function getSedeConfig(code) {
       const sedeCfg = getSedeConfig(sedeCode);
       const aulasSede = getAulasPermanentesDeSede(sedeCode);
       const aulasUnicas = getAulasUnicasPorGrupo(sedeCode, appState);
-      const alumnosSede = (appState.tbl_alumnos || []).filter(
-  a => normalizarSedeCode(a.codigoSede) === normalizarSedeCode(sedeCode)
-);
-
-      const procesosSede = (appState.tbl_alumnos || []).filter(
-  a => normalizarSedeCode(a.codigoSede) === normalizarSedeCode(sedeCode)
-);
+      const alumnosSede = appState.tbl_alumnos.filter(a => a.codigoSede === sedeCode);
       const aulaEnEdicion = editingAulaId ? aulasSede.find(x => x.idAula === editingAulaId) : null;
 
       container.innerHTML = `
@@ -1620,10 +1496,10 @@ function getSedeConfig(code) {
                 <h2 class="text-base font-extrabold text-slate-900">Aulas Permanentes — ${sedeCfg.nombreSede}</h2>
                 <p class="text-xs text-slate-500">Se crean una sola vez y perduran en todos los días (puede editarlas, actualizarlas o eliminarlas).</p>
               </div>
-              <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-indigo-50 text-indigo-800">${aulasUnicas.length} aula(s) permanente(s)</span>
+              <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-indigo-50 text-indigo-800">${aulasSede.length} aula(s) permanente(s)</span>
             </div>
 
-            <form id="aulaSedeForm" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3 mb-4 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+            <form id="aulaSedeForm" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 mb-4 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
               <div>
                 <label class="block text-[11px] font-bold text-slate-700 mb-1">Nombre del Aula</label>
                 <input id="inpNombreAula" type="text" required value="${aulaEnEdicion ? aulaEnEdicion.nombreAula : ''}"
@@ -1643,12 +1519,6 @@ function getSedeConfig(code) {
                   <option value="">— General / Sin grado fijo —</option>
                   ${sedeCfg.grados.map(g => `<option value="${g}" ${aulaEnEdicion && aulaEnEdicion.grado === g ? 'selected' : ''}>${g}</option>`).join('')}
                 </select>
-              </div>
-              <div>
-                <label class="block text-[11px] font-bold text-slate-700 mb-1">Sección</label>
-                <input id="inpSeccionAula" type="text" value="${aulaEnEdicion ? (aulaEnEdicion.seccion || '') : ''}"
-                  placeholder="Ej. A, B, C..."
-                  class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold" />
               </div>
               <div>
                 <label class="block text-[11px] font-bold text-slate-700 mb-1">Ingreso Aula (opcional)</label>
@@ -1674,14 +1544,14 @@ function getSedeConfig(code) {
               </div>
             </form>
 
-            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            <div class="flex flex-wrap gap-2">
               ${aulasUnicas.length ? aulasUnicas.map(a => `
                 <div class="p-3.5 rounded-xl border border-slate-200 bg-white flex items-center justify-between gap-2">
-                  <div class="min-w-0">
-                    <div class="text-xs font-extrabold text-slate-900 truncate">
+                  <div>
+                    <div class="text-xs font-extrabold text-slate-900">
                       ${a.nombreAula}
                       <span class="text-blue-700 font-semibold">[${a.nivel || 'Primaria'}]</span>
-                      ${a.grado ? `<span class="text-slate-600 font-semibold">(${a.grado}${a.seccion ? ` • Sec. ${a.seccion}` : ''})</span>` : (a.seccion ? `<span class="text-slate-600 font-semibold">(Sec. ${a.seccion})</span>` : '')}
+                      ${a.grado ? `<span class="text-slate-600 font-semibold">(${a.grado})</span>` : ''}
                     </div>
                     <div class="text-[11px] text-slate-500 mt-0.5">
                       ${a.horaIngreso ? `Ingreso ${a.horaIngreso}` : 'Sin ingreso'}
@@ -1727,7 +1597,7 @@ function getSedeConfig(code) {
                     <select id="inpAulaAlumno" required
                       class="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-blue-600">
                       ${aulasSede.length
-                        ? aulasSede.map(au => `<option value="${au.nombreAula}">${au.nombreAula}${au.grado ? ` — ${au.grado}` : ''}${au.seccion ? ` (Sec. ${au.seccion})` : ''}</option>`).join('')
+                        ? aulasSede.map(au => `<option value="${au.nombreAula}">${au.nombreAula}</option>`).join('')
                         : `<option value="Aula General">Aula General</option>`}
                     </select>
                   </div>
@@ -1799,7 +1669,6 @@ function getSedeConfig(code) {
         e.preventDefault();
         const nombreAula = document.getElementById('inpNombreAula').value.trim();
         const grado = document.getElementById('inpGradoAula').value;
-        const seccion = (document.getElementById('inpSeccionAula')?.value || '').trim();
         if (!nombreAula) return;
 
         const nivelSeleccionado = document.getElementById('inpNivelAula').value || getNivelDeGrado(grado);
@@ -1818,38 +1687,55 @@ function getSedeConfig(code) {
             aulaObj.nombreAula = nombreAula;
             aulaObj.nivel = nivelSeleccionado;
             aulaObj.grado = grado;
-            aulaObj.seccion = seccion;
             aulaObj.horaIngreso = horaIngreso;
             aulaObj.horaSalida = horaSalida;
             aulaObj.horarioPersonalizado = horarioPersonalizado;
             appState.tbl_alumnos.forEach(al => {
               if (al.codigoSede === sedeCode && al.aula === anteriorNombre) {
                 al.aula = nombreAula;
-                if (grado) al.grado = grado;
-                if (seccion) al.seccion = seccion;
               }
             });
             deduplicarAulasEnEstado(appState);
             syncTableEvent('UPDATE_AULA_PERMANENTE', { aula: aulaObj });
-            showToast(`Aula permanente actualizada a "${nombreAula}"${seccion ? ` (Sec. ${seccion})` : ''}.`);
+            showToast(`Aula permanente actualizada a "${nombreAula}" (${nivelSeleccionado}).`);
           }
           editingAulaId = null;
         } else {
-          const aulaGuardada = {
-            idAula: `AULA-${sedeCode}-${Date.now().toString().slice(-5)}`,
-            codigoSede: sedeCode,
-            nombreAula,
-            nivel: nivelSeleccionado,
-            grado,
-            seccion,
-            horaIngreso,
-            horaSalida,
-            horarioPersonalizado
-          };
-          appState.tbl_aulas_permanentes.push(aulaGuardada);
+          const claveNueva = normalizarClaveAulaGrupo(sedeCode, nombreAula, grado);
+          const existenteIdx = (appState.tbl_aulas_permanentes || []).findIndex(
+            x => normalizarClaveAulaGrupo(x.codigoSede, x.nombreAula, x.grado || '') === claveNueva
+          );
+          let aulaGuardada;
+          if (existenteIdx >= 0) {
+            aulaGuardada = Object.assign(
+              {},
+              appState.tbl_aulas_permanentes[existenteIdx],
+              {
+                nombreAula,
+                nivel: nivelSeleccionado,
+                grado,
+                horaIngreso,
+                horaSalida,
+                horarioPersonalizado
+              }
+            );
+            appState.tbl_aulas_permanentes[existenteIdx] = aulaGuardada;
+          } else {
+            aulaGuardada = {
+              idAula: `AULA-${sedeCode}-${Date.now().toString().slice(-5)}`,
+              codigoSede: sedeCode,
+              nombreAula,
+              nivel: nivelSeleccionado,
+              grado,
+              horaIngreso,
+              horaSalida,
+              horarioPersonalizado
+            };
+            appState.tbl_aulas_permanentes.push(aulaGuardada);
+          }
           deduplicarAulasEnEstado(appState);
           syncTableEvent('CREATE_AULA_PERMANENTE', { aula: aulaGuardada });
-          showToast(`Aula permanente "${nombreAula}"${seccion ? ` (Sec. ${seccion})` : ''} guardada en ${sedeCfg.nombreSede}.`);
+          showToast(`Aula permanente "${nombreAula}" guardada en ${sedeCfg.nombreSede} (${nivelSeleccionado}).`);
         }
 
         saveState();
@@ -1904,7 +1790,6 @@ function getSedeConfig(code) {
         };
 
         appState.tbl_alumnos.push(nuevoAlumno);
-        sincronizarAsociacionAlumnosTutores(appState);
         saveState();
         syncTableEvent('ADD_ALUMNO_SEDE', { alumno: nuevoAlumno });
         renderCurrentTab();
@@ -1942,61 +1827,42 @@ function getSedeConfig(code) {
       return `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">PENDIENTE</span>`;
     }
 
-    function esProcesoTerminado(alumno) {
-      return !!(alumno && alumno.etapaFlujo === FLOW_STEP.FINALIZADO);
-    }
-
-    let tutorAulaSelectedIds = new Set();
-
     function tutorPuertaNotificarAlumnos(codigosAlumnos) {
-      if (!currentUser || currentUser.perfil !== 'TUTOR_PUERTA') return;
       const ids = Array.isArray(codigosAlumnos) ? codigosAlumnos : [codigosAlumnos];
       const hora = getNowHHMM();
-      let notificados = 0;
-      let yaActivos = 0;
+      let notificadosCount = 0;
 
       ids.forEach(codigoAlumno => {
-        const st = appState.tbl_alumnos.find(
-          a => a.codigoAlumno === codigoAlumno && a.codigoSede === currentUser.codigoSede
-        );
-        if (!st || st.asistencia === ASISTENCIA.FALTA) return;
+        const st = appState.tbl_alumnos.find(a => a.codigoAlumno === codigoAlumno && a.codigoSede === currentUser.codigoSede);
+        if (!st || st.asistencia === ASISTENCIA.FALTA || st.etapaFlujo === FLOW_STEP.FINALIZADO) return;
 
-        // Evita duplicar si otro Tutor Puerta ya envió la solicitud
-        if ([FLOW_STEP.PENDIENTE, FLOW_STEP.EN_ATENCION, FLOW_STEP.EN_CAMINO].includes(st.etapaFlujo)) {
-          yaActivos++;
-          return;
-        }
-
-        st.etapaFlujo = FLOW_STEP.PENDIENTE;
+        st.etapaFlujo = FLOW_STEP.NOTIFICADO_AULA;
         st.horaNotifAula = hora;
-        st.horaConfirmAula = '—';
-        st.horaFinProceso = '—';
         st.alarmaActiva = true;
-        st.usuarioNotifica = currentUser.usuario;
         st.fechaDia = appState.fechaOperativa;
-        notificados++;
+        notificadosCount++;
 
         appState.tbl_notificaciones_aula.unshift({
           fecha: appState.fechaOperativa,
           horaNotificacion: hora,
           codigoSede: st.codigoSede,
-          codigoAlumno: st.codigoAlumno,
           nombreAlumno: st.nombreAlumno,
           grado: st.grado,
           aula: st.aula,
-          usuarioResponsable: currentUser.usuario,
-          estado: FLOW_STEP.PENDIENTE
+          tutorPuerta: currentUser.nombre,
+          estado: 'ALARMA_ACTIVA'
         });
       });
 
-      if (!notificados && yaActivos > 0) {
-        showToast('Esos estudiantes ya tienen una solicitud activa.');
+      if (!notificadosCount) {
+        showToast('No hay alumnos presentes elegibles para notificar.');
         return;
       }
 
-      saveState(appState, 'NOTIFICAR_AL_AULA', { codigosAlumnos: ids, horaNotifAula: hora, usuario: currentUser.usuario });
+      saveState();
+      syncTableEvent('NOTIFICAR_ALUMNOS_AULA', { codigosAlumnos: ids, horaNotifAula: hora, fecha: appState.fechaOperativa });
       renderCurrentTab();
-      showToast(`Notificado al aula: ${notificados} estudiante(s)${yaActivos ? ` (${yaActivos} ya activos)` : ''}.`);
+      showToast(`Alarma activada para ${notificadosCount} alumno(s) hasta indicar que van a la puerta.`);
     }
 
     function tutorAulaMarcarFalta(codigoAlumno) {
@@ -2015,103 +1881,55 @@ function getSedeConfig(code) {
       showToast(`${st.nombreAlumno} marcado como ${st.asistencia}.`);
     }
 
-    function tutorAulaRecibirSolicitudes(codigosAlumnos) {
-      if (!currentUser || currentUser.perfil !== 'TUTOR_AULA') return;
-      const ids = Array.isArray(codigosAlumnos) ? codigosAlumnos : [codigosAlumnos];
-      let recibidos = 0;
-
-      ids.forEach(codigoAlumno => {
-        const st = appState.tbl_alumnos.find(
-          a => a.codigoAlumno === codigoAlumno && a.codigoSede === currentUser.codigoSede
-        );
-        if (!st || st.etapaFlujo !== FLOW_STEP.PENDIENTE) return;
-        st.etapaFlujo = FLOW_STEP.EN_ATENCION;
-        st.alarmaActiva = false;
-        st.usuarioAtiende = currentUser.usuario;
-        recibidos++;
-      });
-
-      if (!recibidos) return;
-      saveState(appState, 'RECIBIR_SOLICITUD', { codigosAlumnos: ids, usuario: currentUser.usuario });
-      renderCurrentTab();
-      showToast(`${recibidos} solicitud(es) marcadas como En atención.`);
-    }
-
     function tutorAulaIndicarVanAPuerta(codigosAlumnos) {
-      if (!currentUser || currentUser.perfil !== 'TUTOR_AULA') return;
       const ids = Array.isArray(codigosAlumnos) ? codigosAlumnos : [codigosAlumnos];
       const hora = getNowHHMM();
       let confirmados = 0;
 
       ids.forEach(codigoAlumno => {
-        const st = appState.tbl_alumnos.find(
-          a => a.codigoAlumno === codigoAlumno && a.codigoSede === currentUser.codigoSede
-        );
+        const st = appState.tbl_alumnos.find(a => a.codigoAlumno === codigoAlumno && a.codigoSede === currentUser.codigoSede);
         if (!st || st.asistencia !== ASISTENCIA.PRESENTE) return;
-        if (![FLOW_STEP.PENDIENTE, FLOW_STEP.EN_ATENCION].includes(st.etapaFlujo) && !st.alarmaActiva) return;
+        if (st.etapaFlujo !== FLOW_STEP.NOTIFICADO_AULA && !st.alarmaActiva) return;
 
-        st.etapaFlujo = FLOW_STEP.EN_CAMINO;
+        st.etapaFlujo = FLOW_STEP.CONFIRMADO_AULA;
         st.horaConfirmAula = hora;
         st.alarmaActiva = false;
-        st.usuarioEnviaPuerta = currentUser.usuario;
         confirmados++;
       });
 
       if (!confirmados) return;
-      saveState(appState, 'ENVIAR_A_PUERTA', { codigosAlumnos: ids, horaConfirmAula: hora, usuario: currentUser.usuario });
+
+      saveState();
+      syncTableEvent('INDICAR_ALUMNOS_A_PUERTA', { codigosAlumnos: ids, horaConfirmAula: hora, fecha: appState.fechaOperativa });
       renderCurrentTab();
-      showToast(`Se envió a puerta a ${confirmados} estudiante(s).`);
-    }
-
-    function cancelarSolicitudPuerta(codigoAlumno) {
-      if (!currentUser || currentUser.perfil !== 'TUTOR_PUERTA') return;
-      const st = appState.tbl_alumnos.find(
-        a => a.codigoAlumno === codigoAlumno && a.codigoSede === currentUser.codigoSede
-      );
-      if (!st || ![FLOW_STEP.PENDIENTE, FLOW_STEP.EN_ATENCION].includes(st.etapaFlujo)) return;
-
-      st.etapaFlujo = FLOW_STEP.CANCELADO;
-      st.alarmaActiva = false;
-      st.usuarioCancela = currentUser.usuario;
-
-      saveState(appState, 'CANCELAR_SOLICITUD', { codigoAlumno, usuario: currentUser.usuario });
-      renderCurrentTab();
-      showToast(`Solicitud cancelada para ${st.nombreAlumno}.`);
+      showToast(`Alarma desactivada: se indicó que ${confirmados} alumno(s) van a la puerta.`);
     }
 
     function terminarProcesoSalida(codigoAlumno) {
-      if (!currentUser || currentUser.perfil !== 'TUTOR_PUERTA') return;
-      const st = appState.tbl_alumnos.find(
-        a => a.codigoAlumno === codigoAlumno && a.codigoSede === currentUser.codigoSede
-      );
-      if (!st || st.etapaFlujo !== FLOW_STEP.EN_CAMINO) {
-        showToast('El Tutor de Aula aún debe presionar «Enviar a puerta».');
-        return;
-      }
+      const st = appState.tbl_alumnos.find(a => a.codigoAlumno === codigoAlumno && a.codigoSede === currentUser.codigoSede);
+      if (!st) return;
 
       const hora = getNowHHMM();
-      st.etapaFlujo = FLOW_STEP.SALIDA_CONFIRMADA;
+      st.etapaFlujo = FLOW_STEP.FINALIZADO;
       st.horaFinProceso = hora;
       st.alarmaActiva = false;
-      st.usuarioConfirmaSalida = currentUser.usuario;
 
       appState.tbl_salidas_estudiantes.unshift({
         fecha: appState.fechaOperativa,
         horaFinProceso: hora,
         codigoSede: st.codigoSede,
-        codigoAlumno: st.codigoAlumno,
         nombreAlumno: st.nombreAlumno,
         grado: st.grado,
         aula: st.aula,
         horaNotifAula: st.horaNotifAula,
         horaConfirmAula: st.horaConfirmAula,
-        usuarioResponsable: currentUser.usuario,
-        estado: FLOW_STEP.SALIDA_CONFIRMADA
+        estado: 'PROCESO_TERMINADO'
       });
 
-      saveState(appState, 'CONFIRMAR_SALIDA', { codigoAlumno, horaFinProceso: hora, usuario: currentUser.usuario });
+      saveState();
+      syncTableEvent('TERMINAR_PROCESO', { codigoAlumno, horaFinProceso: hora, fecha: appState.fechaOperativa });
       renderCurrentTab();
-      showToast(`Salida confirmada para ${st.nombreAlumno}.`);
+      showToast(`Proceso terminado para ${st.nombreAlumno}.`);
     }
 
     function coincideApellido(nombreCompleto, query) {
@@ -2121,214 +1939,43 @@ function getSedeConfig(code) {
       return partes.some(p => p.includes(q)) || String(nombreCompleto || '').toLowerCase().includes(q);
     }
 
-    function normalizarTextoComparacion(val) {
-      return String(val || '')
-        .trim()
-        .toLowerCase()
-        .replace(/[°º]/g, '°')
-        .replace(/\s+/g, ' ');
-    }
-
-    function normalizarGradoClave(val) {
-      return normalizarTextoComparacion(val)
-        .replace(/\b(1er|1ro|primer)\b/g, '1°')
-        .replace(/\b(2do|segundo)\b/g, '2°')
-        .replace(/\b(3er|3ro|tercer)\b/g, '3°')
-        .replace(/\b(4to|cuarto)\b/g, '4°')
-        .replace(/\b(5to|quinto)\b/g, '5°')
-        .replace(/\b(6to|sexto)\b/g, '6°');
-    }
-
-    function tieneGradoEspecificoAsignado(gradoAsignado) {
-      const g = normalizarTextoComparacion(gradoAsignado);
-      if (!g) return false;
-      return !['todos', 'todos los grados', 'all', 'ninguno', 'sin grado', 'general'].includes(g);
-    }
-
-    function obtenerListaAlumnosPorPermisos(userObj, stateObj = appState) {
-      if (!userObj || !stateObj || !Array.isArray(stateObj.tbl_alumnos)) return [];
-
-      const alumnosAll = stateObj.tbl_alumnos;
-      const perms = Object.assign(
-        {},
-        getDefaultPermisosPorPerfil(userObj.perfil, userObj.codigoSede),
-        userObj.permisosAcceso || {}
-      );
-
-      const verTodas =
-        userObj.perfil === 'ADMINISTRADOR' &&
-        (perms.verTodasLasSedes || !userObj.codigoSede || userObj.codigoSede === 'TODAS');
-
-      let lista = verTodas
-        ? alumnosAll.slice()
-        : alumnosAll.filter(
-            a => normalizarSedeCode(a.codigoSede) === normalizarSedeCode(userObj.codigoSede)
-          );
-
-      // TUTOR_PUERTA debe ver la información completa de su sede y filtrar manualmente en pantalla
-      if (userObj.perfil === 'TUTOR_PUERTA') {
-        return lista;
+    function getAlumnosVisiblesParaUsuario(userObj) {
+      if (!userObj) return [];
+      let lista = appState.tbl_alumnos.filter(a => a.codigoSede === userObj.codigoSede);
+      if (userObj.gradoAsignado) {
+        lista = lista.filter(a => a.grado === userObj.gradoAsignado);
       }
-
-      const progsTutor = (Array.isArray(stateObj.tbl_programaciones_tutor) ? stateObj.tbl_programaciones_tutor : [])
-        .filter(pr =>
-          normalizarSedeCode(pr.codigoSede) === normalizarSedeCode(userObj.codigoSede) &&
-          normalizarTextoComparacion(pr.usuarioTutor) === normalizarTextoComparacion(userObj.usuario)
-        )
-        .map(pr => normalizarTextoComparacion(pr.aula))
-        .filter(Boolean);
-
-      const aulasUsuario = Array.from(new Set([
-        ...(Array.isArray(userObj.aulasAsignadas) ? userObj.aulasAsignadas.map(x => normalizarTextoComparacion(x)).filter(Boolean) : []),
-        ...progsTutor
-      ]));
-
-      // Si TUTOR_AULA tiene aulas o programaciones asignadas, filtra por esas aulas.
-      // Si además tiene grado específico (y no tiene aulas), filtra por ese grado.
-      if (aulasUsuario.length > 0) {
-        const setAulas = new Set(aulasUsuario);
-        lista = lista.filter(a => setAulas.has(normalizarTextoComparacion(a.aula)));
-      } else if (tieneGradoEspecificoAsignado(userObj.gradoAsignado)) {
-        const gradoClave = normalizarGradoClave(userObj.gradoAsignado);
-        lista = lista.filter(a => normalizarGradoClave(a.grado) === gradoClave);
+      if (userObj.perfil === 'TUTOR_AULA' && Array.isArray(userObj.aulasAsignadas) && userObj.aulasAsignadas.length > 0) {
+        const setAulas = new Set(userObj.aulasAsignadas);
+        lista = lista.filter(a => setAulas.has(a.aula));
       }
-
       return lista;
     }
 
-    function getGradoDefaultParaTutorAula(userObj) {
-  if (!userObj || userObj.perfil !== 'TUTOR_AULA') return '';
-  if (typeof tieneGradoEspecificoAsignado === 'function' && tieneGradoEspecificoAsignado(userObj.gradoAsignado)) {
-    return userObj.gradoAsignado;
-  }
-  return '';
-}
-
-
-
-    function getAlumnosVisiblesParaUsuario(userObj) {
-      if (!userObj) return [];
-      syncCurrentUserFromState();
-      return obtenerListaAlumnosPorPermisos(currentUser || userObj, appState);
-    }
-
-    function getAlumnosDePerfil(perfObj) {
-      if (!perfObj) return [];
-      return obtenerListaAlumnosPorPermisos(perfObj, appState);
-    }
-
-    function resolverTutoresDeAlumno(alumno, stateObj = appState) {
-      if (!alumno || !stateObj) return { usuarioTutorAula: '', nombreTutorAula: 'Sin tutor asignado', usuarioTutorPuerta: '', nombreTutorPuerta: '' };
-      const perfiles = Array.isArray(stateObj.accessProfiles) ? stateObj.accessProfiles : [];
-      const progList = Array.isArray(stateObj.tbl_programaciones_tutor) ? stateObj.tbl_programaciones_tutor : [];
-
-      const sedeAl = normalizarTextoComparacion(alumno.codigoSede);
-      const aulaAl = normalizarTextoComparacion(alumno.aula);
-      const gradoAl = normalizarGradoClave(alumno.grado);
-
-      const progMatch = progList.find(pr =>
-        normalizarTextoComparacion(pr.codigoSede) === sedeAl &&
-        normalizarTextoComparacion(pr.aula) === aulaAl
-      );
-
-      const tutorAula = perfiles.find(p => {
-        if (p.estado !== 'ACTIVO' || p.perfil !== 'TUTOR_AULA') return false;
-        if (normalizarTextoComparacion(p.codigoSede) !== sedeAl) return false;
-        if (progMatch && normalizarTextoComparacion(p.usuario) === normalizarTextoComparacion(progMatch.usuarioTutor)) return true;
-
-        const aulasPerf = Array.isArray(p.aulasAsignadas) ? p.aulasAsignadas.map(normalizarTextoComparacion) : [];
-        const coincideAula = aulasPerf.length > 0 && aulasPerf.includes(aulaAl);
-        const coincideGrado = tieneGradoEspecificoAsignado(p.gradoAsignado)
-          ? normalizarGradoClave(p.gradoAsignado) === gradoAl
-          : true;
-
-        return coincideAula && coincideGrado;
-      });
-
-      const tutorPuerta = perfiles.find(p => {
-        if (p.estado !== 'ACTIVO' || p.perfil !== 'TUTOR_PUERTA') return false;
-        if (normalizarTextoComparacion(p.codigoSede) !== sedeAl) return false;
-        return tieneGradoEspecificoAsignado(p.gradoAsignado)
-          ? normalizarGradoClave(p.gradoAsignado) === gradoAl
-          : true;
-      });
-
-      return {
-        usuarioTutorAula: tutorAula ? tutorAula.usuario : (progMatch ? progMatch.usuarioTutor : ''),
-        nombreTutorAula: tutorAula ? tutorAula.nombre : (progMatch ? progMatch.nombreTutor : 'Sin tutor asignado'),
-        usuarioTutorPuerta: tutorPuerta ? tutorPuerta.usuario : '',
-        nombreTutorPuerta: tutorPuerta ? tutorPuerta.nombre : ''
-      };
-    }
-
-    function sincronizarAsociacionAlumnosTutores(stateObj = appState) {
-      if (!stateObj || !Array.isArray(stateObj.tbl_alumnos)) return;
-      stateObj.tbl_alumnos = stateObj.tbl_alumnos.map(al => {
-        const tutores = resolverTutoresDeAlumno(al, stateObj);
-        return Object.assign({}, al, {
-          usuarioTutorAula: tutores.usuarioTutorAula,
-          nombreTutorAula: tutores.nombreTutorAula,
-          usuarioTutorPuerta: tutores.usuarioTutorPuerta,
-          nombreTutorPuerta: tutores.nombreTutorPuerta
-        });
-      });
-    }
-
-    function filtrarListaAlumnosUI(listaBase, gradoFiltro, aulaFiltro, textoBusqueda = '') {
-      const gClave = gradoFiltro ? normalizarGradoClave(gradoFiltro) : '';
-      const aClave = aulaFiltro ? normalizarTextoComparacion(aulaFiltro) : '';
-      const qClave = textoBusqueda ? normalizarTextoComparacion(textoBusqueda) : '';
-
-      return listaBase.filter(a => {
-        if (gClave && normalizarGradoClave(a.grado) !== gClave) return false;
-        if (aClave && normalizarTextoComparacion(a.aula) !== aClave) return false;
-        if (qClave) {
-          const matchNombre = normalizarTextoComparacion(a.nombreAlumno).includes(qClave);
-          const matchCodigo = normalizarTextoComparacion(a.codigoAlumno).includes(qClave);
-          if (!matchNombre && !matchCodigo) return false;
-        }
-        return true;
-      });
-    }
-
     function renderTutorGateFlow(container) {
-      const sedeCode = normalizarSedeCode(currentUser.codigoSede);
+      const sedeCode = currentUser.codigoSede;
       const sedeCfg = getSedeConfig(sedeCode);
+      //const alumnosSede = appState.tbl_alumnos.filter(a => a.codigoSede === sedeCode);
       const aulasSede = getAulasPermanentesDeSede(sedeCode);
 
-      const alumnosSede = getAlumnosVisiblesParaUsuario(currentUser);
+      const alumnosSede = currentUser.gradoAsignado
+        ? appState.tbl_alumnos.filter(a => a.codigoSede === sedeCode && a.grado === currentUser.gradoAsignado)
+        : appState.tbl_alumnos.filter(a => a.codigoSede === sedeCode);
 
       const gradosDisponibles = Array.from(new Set([
         ...(sedeCfg.grados || []),
         ...alumnosSede.map(a => a.grado).filter(Boolean)
       ]));
 
-      const alumnosParaAulasPuerta = tutorPuertaGradoFilter
-        ? alumnosSede.filter(a => normalizarGradoClave(a.grado) === normalizarGradoClave(tutorPuertaGradoFilter))
-        : alumnosSede;
-
-      const aulasAsignadasNorm = new Set(
-        (currentUser.aulasAsignadas || []).map(x => normalizarTextoComparacion(x)).filter(Boolean)
-      );
-
-      const aulasDisponibles = (currentUser.perfil !== 'ADMINISTRADOR' && aulasAsignadasNorm.size > 0)
-        ? Array.from(new Set([
-            ...aulasSede.map(au => au.nombreAula).filter(Boolean),
-            ...alumnosParaAulasPuerta.map(a => a.aula).filter(Boolean)
-          ])).filter(au => aulasAsignadasNorm.has(normalizarTextoComparacion(au)))
-        : Array.from(new Set([
-            ...(tutorPuertaGradoFilter ? [] : aulasSede.map(au => au.nombreAula).filter(Boolean)),
-            ...alumnosParaAulasPuerta.map(a => a.aula).filter(Boolean)
-          ]));
-
-      if (tutorPuertaAulaFilter && !aulasDisponibles.some(au => normalizarTextoComparacion(au) === normalizarTextoComparacion(tutorPuertaAulaFilter))) {
-        tutorPuertaAulaFilter = '';
-      }
+      const aulasDisponibles = Array.from(new Set([
+        ...aulasSede.map(au => au.nombreAula).filter(Boolean),
+        ...alumnosSede.map(a => a.aula).filter(Boolean)
+      ]));
 
       const alumnosFiltrados = alumnosSede.filter(a => {
         if (!coincideApellido(a.nombreAlumno, tutorPuertaApellidoQuery)) return false;
-        if (tutorPuertaGradoFilter && normalizarGradoClave(a.grado) !== normalizarGradoClave(tutorPuertaGradoFilter)) return false;
-        if (tutorPuertaAulaFilter && normalizarTextoComparacion(a.aula) !== normalizarTextoComparacion(tutorPuertaAulaFilter)) return false;
+        if (tutorPuertaGradoFilter && a.grado !== tutorPuertaGradoFilter) return false;
+        if (tutorPuertaAulaFilter && a.aula !== tutorPuertaAulaFilter) return false;
         return true;
       });
 
@@ -2346,28 +1993,28 @@ function getSedeConfig(code) {
       container.innerHTML = `
         <div class="space-y-6 fade-in">
           <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
-            <!-- PASO 1: Encabezado y barra de notificación masiva (reemplaza al <td> suelto) -->
             <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
               <div>
-                <h2 class="text-base font-extrabold text-slate-900">Flujo de Puerta — ${sedeCfg.nombreSede} (${appState.fechaOperativa})</h2>
-                <p class="text-xs text-slate-500">Notifique al aula la llegada del familiar (individual o por selección) y termine el proceso cuando el alumno esté en puerta.</p>
+                <h2 class="text-sm font-extrabold text-slate-900">Flujo Puerta y Procesos — ${sedeCfg.nombreSede} (${appState.fechaOperativa})</h2>
+                <p class="text-xs text-slate-500">Filtre por grado, aula o apellido para ubicar alumnos rápidamente y notificar a su aula.</p>
               </div>
-              <div class="flex flex-wrap items-center gap-2">
+              <div class="flex items-center gap-2 flex-wrap">
                 <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-indigo-50 text-indigo-800">
                   ${tutorPuertaSelectedIds.size} seleccionado(s)
                 </span>
-                <button id="limpiarSeleccionPuertaBtn" type="button"
-                  class="px-3 py-1.5 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-bold transition">
-                  Limpiar Selección
-                </button>
+                ${tutorPuertaSelectedIds.size > 0 ? `
+                  <button id="limpiarSeleccionPuertaBtn" type="button"
+                    class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition">
+                    Limpiar Selección
+                  </button>
+                ` : ''}
                 <button id="notificarSeleccionadosBtn" type="button"
-                  class="px-3.5 py-1.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold shadow transition">
+                  class="px-3 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold shadow transition">
                   Notificar Seleccionados a Aula (${tutorPuertaSelectedIds.size})
                 </button>
               </div>
             </div>
 
-            <!-- SE CONSERVA TAL CUAL: Bloque de filtros -->
             <div class="mb-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 items-center">
               <select id="selFiltroGradoPuerta"
                 class="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600">
@@ -2433,36 +2080,16 @@ function getSedeConfig(code) {
                         <td class="px-3 py-2.5 font-mono text-slate-600">${a.horaNotifAula}</td>
                         <td class="px-3 py-2.5 font-mono text-slate-600">${a.horaConfirmAula}</td>
                         <td class="px-3 py-2.5 font-mono text-slate-600">${a.horaFinProceso}</td>
-                        
-                       <td class="px-3 py-2.5 text-right space-x-1.5 whitespace-nowrap">
-                          ${a.asistencia === ASISTENCIA.PRESENTE && (!a.etapaFlujo || a.etapaFlujo === FLOW_STEP.CANCELADO || a.etapaFlujo === 'PENDIENTE_PUERTA') ? `
-                            <button type="button" data-notificar-aula="${a.codigoAlumno}"
-                              class="px-3 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-bold text-[11px]">
-                              Llegaron a la puerta
-                            </button>
-                          ` : ''}
-                          ${[FLOW_STEP.PENDIENTE, FLOW_STEP.EN_ATENCION].includes(a.etapaFlujo) ? `
-                            <span class="px-2 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 font-bold text-[11px]">
-                              Esperando al aula...
-                            </span>
-                            <button type="button" data-cancelar-sol="${a.codigoAlumno}"
-                              class="px-2.5 py-1.5 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold text-[11px]">
-                              Cancelar
-                            </button>
-                          ` : ''}
-                          ${a.etapaFlujo === FLOW_STEP.EN_CAMINO ? `
+                        <td class="px-3 py-2.5 text-right space-x-1.5 whitespace-nowrap">
+                          <button type="button" data-notificar-aula="${a.codigoAlumno}"
+                            class="px-2.5 py-1 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-bold text-[11px]">
+                            Notificar a Aula
+                          </button>
+                          ${a.etapaFlujo === FLOW_STEP.CONFIRMADO_AULA ? `
                             <button type="button" data-terminar="${a.codigoAlumno}"
-                              class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px]">
-                              Finalizar proceso
+                              class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px]">
+                              Terminar Proceso
                             </button>
-                          ` : ''}
-                          ${a.etapaFlujo === FLOW_STEP.SALIDA_CONFIRMADA ? `
-                            <span class="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 font-mono font-bold text-[11px]">
-                              Salida confirmada ${a.horaFinProceso}
-                            </span>
-                          ` : ''}
-                          ${a.asistencia === ASISTENCIA.FALTA ? `
-                            <span class="text-[11px] font-bold text-rose-600">Falta</span>
                           ` : ''}
                         </td>
                       </tr>
@@ -2470,7 +2097,7 @@ function getSedeConfig(code) {
                   }).join('') : `
                     <tr>
                       <td colspan="10" class="px-4 py-8 text-center text-slate-400">
-                        No se encontraron alumnos con los filtros seleccionados.
+                        No se encontraron alumnos con el apellido "${tutorPuertaApellidoQuery}".
                       </td>
                     </tr>
                   `}
@@ -2485,7 +2112,6 @@ function getSedeConfig(code) {
       if (filtroGradoSel) {
         filtroGradoSel.addEventListener('change', e => {
           tutorPuertaGradoFilter = e.target.value;
-          tutorPuertaAulaFilter = '';
           renderCurrentTab();
         });
       }
@@ -2537,7 +2163,7 @@ function getSedeConfig(code) {
         const badge = container.querySelector('.bg-indigo-50.text-indigo-800');
         if (badge) badge.textContent = `${count} seleccionado(s)`;
         const btn = document.getElementById('notificarSeleccionadosBtn');
-        if (btn) btn.textContent = `Notificar al Aula Seleccionados (${count})`;
+        if (btn) btn.textContent = `Notificar Seleccionados a Aula (${count})`;
         container.querySelectorAll('input[name="chkAlumnoPuerta"]').forEach(item => {
           const row = item.closest('tr');
           if (row) row.classList.toggle('bg-blue-50/70', item.checked);
@@ -2596,102 +2222,14 @@ function getSedeConfig(code) {
       container.querySelectorAll('[data-terminar]').forEach(btn => {
         btn.addEventListener('click', () => terminarProcesoSalida(btn.dataset.terminar));
       });
-      container.querySelectorAll('[data-cancelar-sol]').forEach(btn => {
-        btn.addEventListener('click', () => cancelarSolicitudPuerta(btn.dataset.cancelarSol));
-      });
-    }
-
-    function renderTablaProcesosPerfilHtml(alumnosLista, { titulo = 'Tabla de Procesos', subtitulo = '', mostrarAccionesAula = false } = {}) {
-      const listaSegura = Array.isArray(alumnosLista) ? alumnosLista : [];
-
-      return `
-        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
-          <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
-            <div>
-              <h3 class="text-sm font-extrabold text-slate-900">${titulo}</h3>
-              ${subtitulo ? `<p class="text-xs text-slate-500">${subtitulo}</p>` : ''}
-            </div>
-            <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-700">${listaSegura.length} alumno(s)</span>
-          </div>
-
-          <div class="overflow-x-auto border border-slate-200 rounded-xl">
-            <table class="w-full text-left text-xs">
-              <thead class="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
-                <tr>
-                  <th class="px-3.5 py-2.5">Nombre Alumno</th>
-                  <th class="px-3.5 py-2.5">Grado</th>
-                  <th class="px-3.5 py-2.5">Aula</th>
-                  <th class="px-3.5 py-2.5">Asistencia</th>
-                  <th class="px-3.5 py-2.5">Estado del Proceso</th>
-                  <th class="px-3.5 py-2.5">Hora Notif. Aula</th>
-                  <th class="px-3.5 py-2.5">Va a Puerta</th>
-                  <th class="px-3.5 py-2.5">Hora Fin</th>
-                  ${mostrarAccionesAula ? `<th class="px-3.5 py-2.5 text-right">Acciones</th>` : ''}
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-slate-100">
-                ${listaSegura.length ? listaSegura.map(a => `
-                  <tr>
-                    <td class="px-3.5 py-2.5 font-bold text-slate-900">${a.nombreAlumno}</td>
-                    <td class="px-3.5 py-2.5 text-slate-700">${a.grado || '—'}</td>
-                    <td class="px-3.5 py-2.5 font-semibold text-blue-800">${a.aula || '—'}</td>
-                    <td class="px-3.5 py-2.5">${typeof getAsistenciaBadge === 'function' ? getAsistenciaBadge(a.asistencia) : (a.asistencia || '—')}</td>
-                    <td class="px-3.5 py-2.5">${typeof getEtapaBadge === 'function' ? getEtapaBadge(a.etapaFlujo) : (a.etapaFlujo || '—')}</td>
-                    <td class="px-3.5 py-2.5 font-mono text-slate-600">${a.horaNotifAula || '—'}</td>
-                    <td class="px-3.5 py-2.5 font-mono text-slate-600">${a.horaConfirmAula || a.horaIrPuerta || a.vaAPuerta || '—'}</td>
-                    <td class="px-3.5 py-2.5 font-mono text-slate-600">${a.horaFinProceso || '—'}</td>
-                    ${mostrarAccionesAula ? `
-                      <td class="px-3.5 py-2.5 text-right space-x-1 whitespace-nowrap">
-                        <button type="button" data-falta-aula="${a.codigoAlumno}" class="px-2 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold text-[11px]">Falta</button>
-                        <button type="button" data-ir-puerta="${a.codigoAlumno}" class="px-2 py-1 rounded-lg bg-indigo-100 hover:bg-indigo-200 text-indigo-800 font-bold text-[11px]">A Puerta</button>
-                        
-                      </td>
-                    ` : ''}
-                  </tr>
-                `).join('') : `
-                  <tr>
-                    <td colspan="${mostrarAccionesAula ? 9 : 8}" class="px-4 py-8 text-center text-slate-400">
-                      No hay alumnos visibles para el alcance y filtros seleccionados.
-                    </td>
-                  </tr>
-                `}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      `;
     }
 
     function renderTutorAulaModule(container) {
-      syncCurrentUserFromState();
       const alumnosSede = getAlumnosVisiblesParaUsuario(currentUser);
       const sedeCode = currentUser.codigoSede;
       const sedeCfg = getSedeConfig(sedeCode);
-
-      const gradosAulaDisponibles = Array.from(new Set(
-        alumnosSede.map(a => (a.grado || '').trim()).filter(Boolean)
-      ));
-
-      const alumnosParaAulas = tutorAulaGradoFilter
-        ? alumnosSede.filter(a => normalizarGradoClave(a.grado) === normalizarGradoClave(tutorAulaGradoFilter))
-        : alumnosSede;
-
-      const aulasAulaDisponibles = Array.from(new Set(
-        alumnosParaAulas.map(a => (a.aula || '').trim()).filter(Boolean)
-      ));
-
-      if (tutorAulaAulaFilter && !aulasAulaDisponibles.some(au => normalizarTextoComparacion(au) === normalizarTextoComparacion(tutorAulaAulaFilter))) {
-        tutorAulaAulaFilter = '';
-      }
-
-      const alumnosFiltradosAula = filtrarListaAlumnosUI(
-        alumnosSede,
-        tutorAulaGradoFilter,
-        tutorAulaAulaFilter,
-        tutorAulaSearchFilter
-      );
-
-      const alumnosConAlarma = alumnosFiltradosAula.filter(
+      //const alumnosSede = appState.tbl_alumnos.filter(a => a.codigoSede === sedeCode);
+      const alumnosConAlarma = alumnosSede.filter(
         a => (a.alarmaActiva || a.etapaFlujo === FLOW_STEP.NOTIFICADO_AULA) && a.asistencia === ASISTENCIA.PRESENTE
       );
 
@@ -2739,32 +2277,6 @@ function getSedeConfig(code) {
             <h2 class="text-base font-extrabold text-slate-900 mb-1">Módulo Tutor de Aula — ${sedeCfg.nombreSede} (${appState.fechaOperativa})</h2>
             <p class="text-xs text-slate-500 mb-4">Al indicar que el alumno va a la puerta se desactiva su alarma. Todos inician como <strong>PRESENTE</strong> cada día.</p>
 
-            <div class="mb-4 grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-center">
-              <select id="selFiltroGradoAula"
-                class="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600">
-                <option value="">Todos los Grados</option>
-                ${gradosAulaDisponibles.map(g => `<option value="${g}" ${tutorAulaGradoFilter === g ? 'selected' : ''}>${g}</option>`).join('')}
-              </select>
-
-              <select id="selFiltroAulaModulo"
-                class="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600">
-                <option value="">Todas las Aulas</option>
-                ${aulasAulaDisponibles.map(au => `<option value="${au}" ${tutorAulaAulaFilter === au ? 'selected' : ''}>${au}</option>`).join('')}
-              </select>
-
-              <div class="flex items-center justify-between gap-2">
-                <span class="text-[11px] font-semibold text-slate-500">
-                  ${alumnosFiltradosAula.length} de ${alumnosSede.length} alumno(s)
-                </span>
-                ${(tutorAulaGradoFilter || tutorAulaAulaFilter) ? `
-                  <button id="btnLimpiarFiltrosAula" type="button"
-                    class="px-3 py-1.5 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-bold transition whitespace-nowrap">
-                    Limpiar Filtros
-                  </button>
-                ` : ''}
-              </div>
-            </div>
-
             <div class="overflow-x-auto border border-slate-200 rounded-xl">
               <table class="w-full text-left text-xs">
                 <thead class="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
@@ -2780,7 +2292,7 @@ function getSedeConfig(code) {
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-100">
-                  ${alumnosFiltradosAula.length ? alumnosFiltradosAula.map(a => `
+                  ${alumnosSede.map(a => `
                     <tr class="${a.alarmaActiva ? 'bg-rose-50/80' : ''}">
                       <td class="px-3 py-2.5 font-bold text-slate-900">${a.nombreAlumno}</td>
                       <td class="px-3 py-2.5 text-slate-700">${a.grado}</td>
@@ -2790,31 +2302,28 @@ function getSedeConfig(code) {
                       <td class="px-3 py-2.5 font-mono text-slate-600">${a.horaNotifAula}</td>
                       <td class="px-3 py-2.5 font-mono text-slate-600">${a.horaConfirmAula}</td>
                       <td class="px-3 py-2.5 text-right space-x-1.5 whitespace-nowrap">
-                        ${a.asistencia === ASISTENCIA.PRESENTE && [FLOW_STEP.PENDIENTE, FLOW_STEP.EN_ATENCION].includes(a.etapaFlujo) ? `
+                        <button type="button" data-falta-aula="${a.codigoAlumno}"
+                          class="px-2.5 py-1 rounded-lg ${a.asistencia === ASISTENCIA.FALTA ? 'bg-emerald-100 text-emerald-900' : 'bg-rose-100 text-rose-800'} font-bold text-[11px]">
+                          ${a.asistencia === ASISTENCIA.FALTA ? 'Marcar Presente' : 'Indicar Falta'}
+                        </button>
+                        ${a.asistencia === ASISTENCIA.PRESENTE && (a.alarmaActiva || a.etapaFlujo === FLOW_STEP.NOTIFICADO_AULA) ? `
                           <button type="button" data-ir-puerta="${a.codigoAlumno}"
-                            class="px-3 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-700 text-white font-bold text-[11px]">
-                            Va a la puerta
+                            class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[11px]">
+                            Va a la Puerta
                           </button>
                         ` : ''}
-                        ${a.etapaFlujo === FLOW_STEP.EN_CAMINO ? `
-                          <span class="px-2 py-1 rounded-lg bg-indigo-50 text-indigo-800 border border-indigo-200 font-bold text-[11px]">
-                            Notificado a puerta
-                          </span>
+                        ${a.asistencia === ASISTENCIA.PRESENTE && a.etapaFlujo === FLOW_STEP.CONFIRMADO_AULA ? `
+                          <button type="button" data-terminar-aula="${a.codigoAlumno}"
+                            class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px]">
+                            Terminar Proceso
+                          </button>
                         ` : ''}
-                        ${a.etapaFlujo === FLOW_STEP.SALIDA_CONFIRMADA ? `
-                          <span class="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 font-mono font-bold text-[11px]">
-                            Salió ${a.horaFinProceso}
-                          </span>
+                        ${a.etapaFlujo === FLOW_STEP.FINALIZADO ? `
+                          <span class="text-[11px] font-mono text-emerald-700 font-bold">Fin ${a.horaFinProceso}</span>
                         ` : ''}
                       </td>
                     </tr>
-                  `).join('') : `
-                    <tr>
-                      <td colspan="8" class="px-4 py-8 text-center text-slate-400">
-                        No se encontraron alumnos con los filtros seleccionados.
-                      </td>
-                    </tr>
-                  `}
+                  `).join('')}
                 </tbody>
               </table>
             </div>
@@ -2829,40 +2338,15 @@ function getSedeConfig(code) {
         });
       }
 
-      const selGradoAula = document.getElementById('selFiltroGradoAula');
-      if (selGradoAula) {
-        selGradoAula.addEventListener('change', e => {
-          tutorAulaGradoFilter = e.target.value;
-          tutorAulaAulaFilter = '';
-          renderCurrentTab();
-        });
-      }
-
-      const selAulaMod = document.getElementById('selFiltroAulaModulo');
-      if (selAulaMod) {
-        selAulaMod.addEventListener('change', e => {
-          tutorAulaAulaFilter = e.target.value;
-          renderCurrentTab();
-        });
-      }
-
-      const btnLimpiarAula = document.getElementById('btnLimpiarFiltrosAula');
-      if (btnLimpiarAula) {
-        btnLimpiarAula.addEventListener('click', () => {
-          tutorAulaGradoFilter = '';
-          tutorAulaAulaFilter = '';
-          tutorAulaSearchFilter = '';
-          renderCurrentTab();
-        });
-      }
-
       container.querySelectorAll('[data-falta-aula]').forEach(btn => {
         btn.addEventListener('click', () => tutorAulaMarcarFalta(btn.dataset.faltaAula));
       });
       container.querySelectorAll('[data-ir-puerta]').forEach(btn => {
         btn.addEventListener('click', () => tutorAulaIndicarVanAPuerta(btn.dataset.irPuerta));
       });
-
+      container.querySelectorAll('[data-terminar-aula]').forEach(btn => {
+        btn.addEventListener('click', () => terminarProcesoSalida(btn.dataset.terminarAula));
+      });
 
       if (window.__aulaAutoRefreshTimer) {
         clearInterval(window.__aulaAutoRefreshTimer);
@@ -2876,7 +2360,7 @@ function getSedeConfig(code) {
             syncContinuousAlarmLoop();
           }
         });
-      }, 1500);
+      }, 15000);
       syncContinuousAlarmLoop();
     }
 
@@ -3239,43 +2723,6 @@ function getSedeConfig(code) {
 
     let selectedSedePerfilesAdmin = SEDES_Y_GRADOS[0].codigoSede;
 
-    function getDefaultPermisosPorPerfil(perfil = 'TUTOR_AULA', codigoSede = '') {
-      if (perfil === 'ADMINISTRADOR') {
-        return {
-          verTodasLasSedes: codigoSede === 'TODAS',
-          puedeNotificarAula: true,
-          puedeMarcarFalta: true,
-          puedeIndicarPuerta: true,
-          puedeTerminarProceso: true,
-          puedeGestionarAulasYAlumnos: true,
-          puedeConfigurarHorarios: true,
-          puedeAdministrarPerfiles: true
-        };
-      }
-      if (perfil === 'TUTOR_PUERTA') {
-        return {
-          verTodasLasSedes: false,
-          puedeNotificarAula: true,
-          puedeMarcarFalta: false,
-          puedeIndicarPuerta: false,
-          puedeTerminarProceso: true,
-          puedeGestionarAulasYAlumnos: false,
-          puedeConfigurarHorarios: false,
-          puedeAdministrarPerfiles: false
-        };
-      }
-      return {
-        verTodasLasSedes: false,
-        puedeNotificarAula: false,
-        puedeMarcarFalta: true,
-        puedeIndicarPuerta: true,
-        puedeTerminarProceso: false,
-        puedeGestionarAulasYAlumnos: false,
-        puedeConfigurarHorarios: false,
-        puedeAdministrarPerfiles: false
-      };
-    }
-
     function renderPerfilesYProgramacionesAdmin(container) {
       ensureStateExtensions(appState);
 
@@ -3286,23 +2733,14 @@ function getSedeConfig(code) {
 
       const sedeCode = selectedSedePerfilesAdmin || SEDES_Y_GRADOS[0].codigoSede;
       const sedeCfg = getSedeConfig(sedeCode);
-      const aulasSede = typeof getAulasUnicasPorGrupo === 'function'
-        ? getAulasUnicasPorGrupo(sedeCode, appState)
-        : getAulasPermanentesDeSede(sedeCode);
-
-      const sedeNorm = normalizarSedeCode(sedeCode);
-const perfilesSede = (appState.accessProfiles || []).filter(
-  p => normalizarSedeCode(p.codigoSede) === sedeNorm || (p.perfil === 'ADMINISTRADOR' && normalizarSedeCode(p.codigoSede) === 'TODAS')
-);
-const tutoresSede = (appState.accessProfiles || []).filter(
-  p => normalizarSedeCode(p.codigoSede) === sedeNorm && (p.perfil === 'TUTOR_AULA' || p.perfil === 'TUTOR_PUERTA')
-);
-const programacionesSede = (appState.tbl_programaciones_tutor || []).filter(
-  pr => normalizarSedeCode(pr.codigoSede) === sedeNorm
-);
-      const gradosSede = (sedeCfg.grados && sedeCfg.grados.length)
-        ? sedeCfg.grados
-        : ['Inicial 3 Años', '1° Grado A', '2° Grado A', '3° Grado A', '4° Grado A', '5° Grado A', '6° Grado A'];
+      const aulasSede = getAulasPermanentesDeSede(sedeCode);
+      const perfilesSede = appState.accessProfiles.filter(
+        p => p.codigoSede === sedeCode || (p.perfil === 'ADMINISTRADOR' && p.codigoSede === 'TODAS')
+      );
+      const tutoresSede = appState.accessProfiles.filter(
+        p => p.codigoSede === sedeCode && (p.perfil === 'TUTOR_AULA' || p.perfil === 'TUTOR_PUERTA')
+      );
+      const programacionesSede = appState.tbl_programaciones_tutor.filter(pr => pr.codigoSede === sedeCode);
 
       container.innerHTML = `
         <div class="space-y-6 fade-in">
@@ -3329,9 +2767,8 @@ const programacionesSede = (appState.tbl_programaciones_tutor || []).filter(
               <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-blue-100 text-blue-800">${perfilesSede.length} perfil(es)</span>
             </div>
 
-            <form id="crearPerfilSedeAulaForm" action="javascript:void(0)" method="post" novalidate
-              class="space-y-4 mb-5 p-4 rounded-xl bg-slate-50 border border-slate-200">
-              <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3">
+            <form id="crearPerfilSedeAulaForm" class="space-y-4 mb-5 p-4 rounded-xl bg-slate-50 border border-slate-200">
+              <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-3">
                 <div>
                   <label class="block text-[11px] font-bold text-slate-700 mb-1">Nombre Completo</label>
                   <input id="inpPerfNombre" type="text" required placeholder="Ej. Prof. Carla Quispe"
@@ -3358,77 +2795,57 @@ const programacionesSede = (appState.tbl_programaciones_tutor || []).filter(
                 <div id="boxPerfGrado">
                   <label class="block text-[11px] font-bold text-slate-700 mb-1">Grado</label>
                   <select id="inpPerfGrado" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold">
-                    ${gradosSede.map(g => `<option value="${g}">${g}</option>`).join('')}
+                    ${(sedeCfg.grados || []).map(g => `<option value="${g}">${g}</option>`).join('')}
                   </select>
                 </div>
-              </div>
-
-              <div id="boxDestinoAulaPuerta" class="p-3 rounded-xl bg-white border border-slate-200">
-                <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
-                  <label id="lblPerfDestino" class="text-[11px] font-extrabold uppercase tracking-wider text-slate-700">
-                    Aulas Asociadas del Grado / Sede
-                  </label>
-                  <button id="btnFiltrarAulasPorGrado" type="button"
-                    class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold">
-                    Marcar aulas del grado
-                  </button>
+                <div>
+                  <label id="lblPerfDestino" class="block text-[11px] font-bold text-slate-700 mb-1">Aulas Asociadas (múltiple)</label>
+                  <select id="inpPerfAulas" multiple size="2"
+                    class="w-full px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-xs font-semibold mb-1.5">
+                    ${aulasSede.length
+                      ? aulasSede.map(a => `<option value="${a.nombreAula}">${a.nombreAula}${a.grado ? ` (${a.grado})` : ''}</option>`).join('')
+                      : `<option value="Aula General">Aula General</option>`}
+                  </select>
+                  <input id="inpPerfPuerta" type="text" placeholder="Ej. Puerta Principal"
+                    class="hidden w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold" />
+                  <p id="txtPerfAdminAlcance" class="hidden text-[11px] font-semibold text-indigo-800 bg-indigo-50 border border-indigo-200 rounded-lg px-2.5 py-1.5">
+                    Sede: ${sedeCfg.nombreSede}
+                  </p>
                 </div>
-
-                <div id="wrapCheckboxesAulas" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                  ${aulasSede.length ? aulasSede.map(a => `
-                    <label class="flex items-center gap-2 p-2 rounded-lg border border-slate-200 hover:bg-blue-50/50 text-xs cursor-pointer">
-                      <input type="checkbox" data-chk-aula="1" value="${a.nombreAula}" data-grado-aula="${a.grado || ''}" data-seccion-aula="${a.seccion || ''}" class="rounded border-slate-300" />
-                      <span class="font-bold text-slate-800">${a.nombreAula}</span>
-                      ${(a.grado || a.seccion) ? `<span class="text-[11px] text-slate-500">(${[a.grado, a.seccion ? `Sec. ${a.seccion}` : ''].filter(Boolean).join(' • ')})</span>` : ''}
-                    </label>
-                  `).join('') : `
-                    <label class="flex items-center gap-2 p-2 rounded-lg border border-slate-200 text-xs">
-                      <input type="checkbox" data-chk-aula="1" value="Aula General" data-grado-aula="" checked class="rounded border-slate-300" />
-                      <span class="font-bold text-slate-800">Aula General</span>
-                    </label>
-                  `}
-                </div>
-
-                <input id="inpPerfPuerta" type="text" placeholder="Ej. Puerta Principal / Puerta 1"
-                  class="hidden w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold" />
-
-                <p id="txtPerfAdminAlcance" class="hidden text-xs font-semibold text-indigo-800 bg-indigo-50 border border-indigo-200 rounded-lg px-3 py-2">
-                  Perfil Administrador para <strong>${sedeCfg.nombreSede}</strong> (o marque "Acceso a Todas las Sedes").
-                </p>
               </div>
 
               <div class="p-3 rounded-xl bg-white border border-slate-200">
                 <span class="block text-[11px] font-extrabold uppercase tracking-wider text-slate-600 mb-2">Permisos de Acceso</span>
                 <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs">
-                  <label class="flex items-center gap-2 font-medium text-slate-700 cursor-pointer">
+                  <label class="flex items-center gap-2 font-medium text-slate-700">
                     <input id="permVerTodasSedes" type="checkbox" class="rounded border-slate-300" />
                     <span>Acceso a Todas las Sedes</span>
                   </label>
-                  <label class="flex items-center gap-2 font-medium text-slate-700 cursor-pointer">
+                  <label class="flex items-center gap-2 font-medium text-slate-700">
                     <input id="permNotificarAula" type="checkbox" class="rounded border-slate-300" />
-                    <span>Notificar al aula (Puerta)</span>
+                    <span>Notificar Alumnos a Aula</span>
                   </label>
-                  <label class="flex items-center gap-2 font-medium text-slate-700 cursor-pointer">
+                  <label class="flex items-center gap-2 font-medium text-slate-700">
                     <input id="permMarcarFalta" type="checkbox" class="rounded border-slate-300" />
-                    <span>Marcar Falta / Presente (Aula)</span>
+                    <span>Marcar Falta / Presente</span>
                   </label>
-                  <label class="flex items-center gap-2 font-medium text-slate-700 cursor-pointer">
+                  <label class="flex items-center gap-2 font-medium text-slate-700">
                     <input id="permIndicarPuerta" type="checkbox" class="rounded border-slate-300" />
-                    <span>Enviar a puerta (Aula)</span>
+                    <span>Indicar "Va a la Puerta"</span>
                   </label>
-                  <label class="flex items-center gap-2 font-medium text-slate-700 cursor-pointer">
+                  <label class="flex items-center gap-2 font-medium text-slate-700">
                     <input id="permTerminarProceso" type="checkbox" class="rounded border-slate-300" />
-                    <span>Confirmar salida (Puerta)</span>
+                    <span>Terminar Proceso de Salida</span>
                   </label>
-                  <label class="flex items-center gap-2 font-medium text-slate-700 cursor-pointer">
+                  <label class="flex items-center gap-2 font-medium text-slate-700">
                     <input id="permGestionarAulasAlumnos" type="checkbox" class="rounded border-slate-300" />
                     <span>Gestionar Aulas y Alumnos</span>
                   </label>
-                  <label class="flex items-center gap-2 font-medium text-slate-700 cursor-pointer">
+                  <label class="flex items-center gap-2 font-medium text-slate-700">
                     <input id="permConfigurarHorarios" type="checkbox" class="rounded border-slate-300" />
                     <span>Configurar Horarios</span>
                   </label>
-                  <label class="flex items-center gap-2 font-medium text-slate-700 cursor-pointer">
+                  <label class="flex items-center gap-2 font-medium text-slate-700">
                     <input id="permAdministrarPerfiles" type="checkbox" class="rounded border-slate-300" />
                     <span>Administrar Perfiles y Tutores</span>
                   </label>
@@ -3436,7 +2853,7 @@ const programacionesSede = (appState.tbl_programaciones_tutor || []).filter(
               </div>
 
               <div class="flex justify-end">
-                <button type="submit" class="px-5 py-2.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold shadow">
+                <button type="submit" class="px-4 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold shadow">
                   Crear y Guardar Perfil
                 </button>
               </div>
@@ -3457,16 +2874,15 @@ const programacionesSede = (appState.tbl_programaciones_tutor || []).filter(
                 </thead>
                 <tbody class="divide-y divide-slate-100">
                   ${perfilesSede.map(p => {
-                    const alumnosAsignadosPerf = getAlumnosDePerfil(p);
                     const alcanceTxt = p.perfil === 'TUTOR_PUERTA'
-                      ? `${p.gradoAsignado || 'Todos'} • ${p.puertaAsignada || 'Puerta'} (${alumnosAsignadosPerf.length} alumno(s))`
+                      ? `${p.gradoAsignado || 'Todos'} • ${p.puertaAsignada || 'Puerta'}`
                       : (p.perfil === 'TUTOR_AULA'
-                          ? `${p.gradoAsignado || 'Todos'} • ${(p.aulasAsignadas && p.aulasAsignadas.length) ? p.aulasAsignadas.join(', ') : 'Todas las aulas'} (${alumnosAsignadosPerf.length} alumno(s))`
-                          : `${p.nombreSede || sedeCfg.nombreSede} (${alumnosAsignadosPerf.length} alumno(s))`);
-                    const permsList = Object.entries(p.permisosAcceso || {})
+                          ? `${p.gradoAsignado || 'Todos'} • ${(p.aulasAsignadas && p.aulasAsignadas.length) ? p.aulasAsignadas.join(', ') : 'Todas las aulas'}`
+                          : (p.nombreSede || sedeCfg.nombreSede));
+                    const permsTxt = Object.entries(p.permisosAcceso || {})
                       .filter(([, v]) => !!v)
-                      .map(([k]) => k.replace(/^puede/, '').replace(/^ver/, 'Ver '));
-                    const permsTxt = permsList.length ? permsList.join(', ') : 'Básico';
+                      .map(([k]) => k.replace(/^puede/, '').replace(/^ver/, 'Ver '))
+                      .join(', ') || 'Básico';
                     return `
                       <tr>
                         <td class="px-3 py-2.5 font-mono font-bold text-slate-900">${p.usuario}</td>
@@ -3484,9 +2900,12 @@ const programacionesSede = (appState.tbl_programaciones_tutor || []).filter(
                           <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${p.estado === 'ACTIVO' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-700'}">${p.estado}</span>
                         </td>
                         <td class="px-3 py-2.5 text-right space-x-1.5 whitespace-nowrap">
-                          <button type="button" data-edit-perf="${p.codigoPerfil}" class="px-2 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-[11px]">Editar</button>
-                          <button type="button" data-toggle-perf="${p.codigoPerfil}" class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-[11px]">${p.estado === 'ACTIVO' ? 'Desactivar' : 'Activar'}</button>
-                          <button type="button" data-del-perf="${p.codigoPerfil}" class="px-2 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold text-[11px]">Eliminar</button>
+                          <button type="button" data-toggle-perf="${p.codigoPerfil}" class="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-[11px]">
+                            ${p.estado === 'ACTIVO' ? 'Desactivar' : 'Activar'}
+                          </button>
+                          <button type="button" data-del-perf="${p.codigoPerfil}" class="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold text-[11px]">
+                            Eliminar
+                          </button>
                         </td>
                       </tr>
                     `;
@@ -3495,53 +2914,6 @@ const programacionesSede = (appState.tbl_programaciones_tutor || []).filter(
               </table>
             </div>
           </div>
-
-          ${esAdminGlobal ? `
-            <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-              <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
-                <div>
-                  <h2 class="text-base font-extrabold text-slate-900">Carga Masiva de Perfiles Adicionales (Administrador)</h2>
-                  <p class="text-xs text-slate-500">
-                    Agregue varios perfiles desde Excel (.xlsx, .xls), CSV o texto sin borrar los perfiles existentes. Se sincronizan con la hoja de cálculo.
-                  </p>
-                </div>
-                <button id="btnDescargarPlantillaPerfiles" type="button"
-                  class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold border border-slate-300">
-                  Descargar Plantilla Excel
-                </button>
-              </div>
-
-              <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-4">
-                <div class="p-4 rounded-xl bg-slate-50 border border-slate-200">
-                  <label class="block text-xs font-bold text-slate-700 mb-1">1. Subir archivo Excel (.xlsx, .xls) o CSV</label>
-                  <p class="text-[11px] text-slate-500 mb-2.5">
-                    Columnas: <strong>Usuario</strong>, <strong>Nombre</strong>, <strong>Perfil</strong>, <strong>Sede</strong>, <strong>Grado</strong>, <strong>Aulas</strong> (separadas por ;), <strong>Puerta</strong>, <strong>Clave</strong>.
-                  </p>
-                  <input id="inpBulkPerfilesFile" type="file" accept=".xlsx,.xls,.csv"
-                    class="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-blue-50 file:text-blue-800 hover:file:bg-blue-100 cursor-pointer" />
-                </div>
-
-                <div class="p-4 rounded-xl bg-slate-50 border border-slate-200">
-                  <label class="block text-xs font-bold text-slate-700 mb-1">2. O pegar líneas (una por usuario)</label>
-                  <p class="text-[11px] text-slate-500 mb-2">
-                    Formato: <span class="font-mono">usuario, Nombre Apellido, TUTOR_AULA, S01, 3° Grado A, Aula 101;Aula 102, , Aula2026!</span>
-                  </p>
-                  <textarea id="txtBulkPerfilesRaw" rows="3" placeholder="prof.lopez, Prof. Luis López, TUTOR_AULA, S01, 3° Grado A, Aula 101, , Aula2026!&#10;puerta.norte, Coord. Ana Ruiz, TUTOR_PUERTA, S01, 3° Grado A, , Puerta Principal, Puerta2026!"
-                    class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-mono"></textarea>
-                </div>
-              </div>
-
-              <div class="flex items-center justify-between gap-3">
-                <span class="text-[11px] text-slate-500">
-                  Los perfiles previos se conservan; los nuevos se añaden y los existentes con mismo usuario actualizan su configuración.
-                </span>
-                <button id="btnProcesarBulkPerfiles" type="button"
-                  class="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow shrink-0">
-                  Procesar Carga Masiva y Guardar
-                </button>
-              </div>
-            </div>
-          ` : ''}
 
           <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
             <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
@@ -3565,7 +2937,7 @@ const programacionesSede = (appState.tbl_programaciones_tutor || []).filter(
                 <label class="block text-[11px] font-bold text-slate-700 mb-1">Aula</label>
                 <select id="selProgAula" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold">
                   ${aulasSede.length
-                    ? aulasSede.map(a => `<option value="${a.nombreAula}">${a.nombreAula}${a.grado ? ` — ${a.grado}` : ''}${a.seccion ? ` (Sec. ${a.seccion})` : ''}</option>`).join('')
+                    ? aulasSede.map(a => `<option value="${a.nombreAula}">${a.nombreAula}</option>`).join('')
                     : `<option value="Aula General">Aula General</option>`}
                 </select>
               </div>
@@ -3636,9 +3008,7 @@ const programacionesSede = (appState.tbl_programaciones_tutor || []).filter(
       }
 
       const selRolPerf = document.getElementById('inpPerfRol');
-      const selGradoPerf = document.getElementById('inpPerfGrado');
-      const wrapCheckAulas = document.getElementById('wrapCheckboxesAulas');
-      const btnMarcarGrado = document.getElementById('btnFiltrarAulasPorGrado');
+      const selAulasPerf = document.getElementById('inpPerfAulas');
       const inpPuertaPerf = document.getElementById('inpPerfPuerta');
       const boxGradoPerf = document.getElementById('boxPerfGrado');
       const txtAdminAlcance = document.getElementById('txtPerfAdminAlcance');
@@ -3667,15 +3037,6 @@ const programacionesSede = (appState.tbl_programaciones_tutor || []).filter(
         puedeAdministrarPerfiles: document.getElementById('permAdministrarPerfiles').checked
       });
 
-      const marcarAulasDelGradoSeleccionado = () => {
-        if (!selGradoPerf || !wrapCheckAulas) return;
-        const gradoSel = String(selGradoPerf.value || '').trim().toLowerCase();
-        wrapCheckAulas.querySelectorAll('input[data-chk-aula="1"]').forEach(chk => {
-          const gAula = String(chk.dataset.gradoAula || '').trim().toLowerCase();
-          chk.checked = !!(gradoSel && gAula && gAula === gradoSel);
-        });
-      };
-
       const syncDestinoInputByRole = (applyDefaults = false) => {
         if (!selRolPerf) return;
         const rol = selRolPerf.value;
@@ -3685,210 +3046,79 @@ const programacionesSede = (appState.tbl_programaciones_tutor || []).filter(
         if (rol === 'TUTOR_PUERTA') {
           lblDestinoPerf.textContent = 'Puerta Asignada';
           boxGradoPerf.classList.remove('hidden');
-          wrapCheckAulas.classList.add('hidden');
-          if (btnMarcarGrado) btnMarcarGrado.classList.add('hidden');
+          selAulasPerf.classList.add('hidden');
           txtAdminAlcance.classList.add('hidden');
           inpPuertaPerf.classList.remove('hidden');
           inpPuertaPerf.required = true;
         } else if (rol === 'ADMINISTRADOR') {
           lblDestinoPerf.textContent = 'Alcance Administrativo';
           boxGradoPerf.classList.add('hidden');
-          wrapCheckAulas.classList.add('hidden');
-          if (btnMarcarGrado) btnMarcarGrado.classList.add('hidden');
+          selAulasPerf.classList.add('hidden');
           inpPuertaPerf.classList.add('hidden');
           inpPuertaPerf.required = false;
           txtAdminAlcance.classList.remove('hidden');
         } else {
-          lblDestinoPerf.textContent = 'Aulas Asociadas del Grado / Sede';
+          lblDestinoPerf.textContent = 'Aulas Asociadas (múltiple)';
           boxGradoPerf.classList.remove('hidden');
           inpPuertaPerf.classList.add('hidden');
           inpPuertaPerf.required = false;
           txtAdminAlcance.classList.add('hidden');
-          wrapCheckAulas.classList.remove('hidden');
-          if (btnMarcarGrado) btnMarcarGrado.classList.remove('hidden');
+          selAulasPerf.classList.remove('hidden');
         }
       };
 
       if (selRolPerf) {
         selRolPerf.addEventListener('change', () => syncDestinoInputByRole(true));
       }
-      if (btnMarcarGrado) {
-        btnMarcarGrado.addEventListener('click', marcarAulasDelGradoSeleccionado);
-      }
       syncDestinoInputByRole(true);
 
-      let editingPerfilCode = null;
-      const formCrearPerf = document.getElementById('crearPerfilSedeAulaForm');
-      const btnSubmitPerf = formCrearPerf ? formCrearPerf.querySelector('button[type="submit"]') : null;
+      document.getElementById('crearPerfilSedeAulaForm').addEventListener('submit', e => {
+        e.preventDefault();
+        const nombre = document.getElementById('inpPerfNombre').value.trim();
+        const usuario = document.getElementById('inpPerfUsuario').value.trim().toLowerCase();
+        const clave = document.getElementById('inpPerfClave').value;
+        const perfil = document.getElementById('inpPerfRol').value;
+        const permisosAcceso = getPermisosDesdeFormulario();
+        const gradoAsignado = perfil === 'ADMINISTRADOR' ? '' : document.getElementById('inpPerfGrado').value;
+        const selAulas = perfil === 'TUTOR_AULA'
+          ? Array.from(document.getElementById('inpPerfAulas').selectedOptions).map(o => o.value)
+          : [];
+        const puertaAsignada = perfil === 'TUTOR_PUERTA'
+          ? document.getElementById('inpPerfPuerta').value.trim()
+          : '';
 
-      const syncModoFormularioPerfil = (perf = null) => {
-        if (!btnSubmitPerf) return;
-        let cancelBtn = document.getElementById('btnCancelarEdicionPerfil');
-
-        if (perf) {
-          btnSubmitPerf.textContent = 'Actualizar Perfil';
-          btnSubmitPerf.classList.remove('bg-blue-700', 'hover:bg-blue-800');
-          btnSubmitPerf.classList.add('bg-emerald-700', 'hover:bg-emerald-800');
-
-          if (!cancelBtn && btnSubmitPerf.parentElement) {
-            cancelBtn = document.createElement('button');
-            cancelBtn.id = 'btnCancelarEdicionPerfil';
-            cancelBtn.type = 'button';
-            cancelBtn.textContent = 'Cancelar Edición';
-            cancelBtn.className = 'px-4 py-2.5 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-bold mr-2';
-            cancelBtn.addEventListener('click', () => {
-              editingPerfilCode = null;
-              formCrearPerf?.reset();
-              if (selRolPerf) selRolPerf.value = 'TUTOR_AULA';
-              syncDestinoInputByRole(true);
-              syncModoFormularioPerfil(null);
-            });
-            btnSubmitPerf.parentElement.insertBefore(cancelBtn, btnSubmitPerf);
-          }
-        } else {
-          btnSubmitPerf.textContent = 'Crear y Guardar Perfil';
-          btnSubmitPerf.classList.remove('bg-emerald-700', 'hover:bg-emerald-800');
-          btnSubmitPerf.classList.add('bg-blue-700', 'hover:bg-blue-800');
-          if (cancelBtn) cancelBtn.remove();
+        if (!nombre || !usuario || !clave) return;
+        if (perfil === 'TUTOR_PUERTA' && !puertaAsignada) {
+          showToast('Ingrese la puerta asignada para el perfil de puerta.');
+          return;
         }
-      };
 
-      const buscarOpcionGradoCoincidente = (selectEl, valorGrado) => {
-        if (!selectEl || !valorGrado) return '';
-        const objetivo = normalizarGradoClave(valorGrado);
-        const match = Array.from(selectEl.options).find(opt => normalizarGradoClave(opt.value) === objetivo);
-        return match ? match.value : '';
-      };
+        const existingIdx = appState.accessProfiles.findIndex(p => p.usuario.toLowerCase() === usuario);
+        const nuevoPerfil = {
+          codigoPerfil: existingIdx >= 0 ? appState.accessProfiles[existingIdx].codigoPerfil : `PERF-${sedeCode}-${Date.now().toString().slice(-4)}`,
+          usuario,
+          clave,
+          perfil,
+          nombre,
+          codigoSede: perfil === 'ADMINISTRADOR' && permisosAcceso.verTodasLasSedes ? 'TODAS' : sedeCode,
+          nombreSede: perfil === 'ADMINISTRADOR' && permisosAcceso.verTodasLasSedes ? 'Todas las Sedes' : sedeCfg.nombreSede,
+          gradoAsignado,
+          aulasAsignadas: selAulas,
+          puertaAsignada,
+          permisosAcceso,
+          estado: 'ACTIVO'
+        };
 
-      container.querySelectorAll('[data-edit-perf]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const perf = appState.accessProfiles.find(p => p.codigoPerfil === btn.dataset.editPerf);
-          if (!perf) return;
+        if (existingIdx >= 0) {
+          appState.accessProfiles[existingIdx] = nuevoPerfil;
+        } else {
+          appState.accessProfiles.push(nuevoPerfil);
+        }
 
-          editingPerfilCode = perf.codigoPerfil;
-          document.getElementById('inpPerfNombre').value = perf.nombre || '';
-          document.getElementById('inpPerfUsuario').value = perf.usuario || '';
-          document.getElementById('inpPerfClave').value = perf.clave || 'Acceso2026!';
-
-          if (selRolPerf) {
-            selRolPerf.value = perf.perfil || 'TUTOR_AULA';
-            syncDestinoInputByRole(false);
-          }
-          if (selGradoPerf) {
-            const valGrado = buscarOpcionGradoCoincidente(selGradoPerf, perf.gradoAsignado);
-            if (valGrado) selGradoPerf.value = valGrado;
-          }
-          if (inpPuertaPerf) {
-            inpPuertaPerf.value = perf.puertaAsignada || '';
-          }
-          if (wrapCheckAulas) {
-            const aulasSet = new Set(
-              (perf.aulasAsignadas || []).map(x => normalizarTextoComparacion(x)).filter(Boolean)
-            );
-            wrapCheckAulas.querySelectorAll('input[data-chk-aula="1"]').forEach(chk => {
-              chk.checked = aulasSet.has(normalizarTextoComparacion(chk.value));
-            });
-          }
-
-          const permsCompletos = Object.assign(
-            {},
-            getDefaultPermisosPorPerfil(perf.perfil, perf.codigoSede),
-            perf.permisosAcceso || {}
-          );
-          setPermisosEnFormulario(permsCompletos);
-          syncModoFormularioPerfil(perf);
-          formCrearPerf?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          showToast(`Editando perfil "${perf.usuario}".`);
-        });
+        saveState(appState, 'UPSERT_PERFIL_SEDE_AULA', { perfil: nuevoPerfil });
+        renderCurrentTab();
+        showToast(`Perfil "${usuario}" (${perfil}) guardado en ${sedeCfg.codigoSede}.`);
       });
-
-      if (formCrearPerf) {
-        formCrearPerf.addEventListener('submit', e => {
-          e.preventDefault();
-          e.stopPropagation();
-
-          const nombre = (document.getElementById('inpPerfNombre')?.value || '').trim();
-          const usuario = (document.getElementById('inpPerfUsuario')?.value || '').trim().toLowerCase();
-          const clave = (document.getElementById('inpPerfClave')?.value || '').trim();
-          const perfil = document.getElementById('inpPerfRol')?.value || 'TUTOR_AULA';
-          const permisosAcceso = getPermisosDesdeFormulario();
-
-          const gradoRaw = (document.getElementById('inpPerfGrado')?.value || '').trim();
-          const gradoAsignado = perfil === 'ADMINISTRADOR'
-            ? ''
-            : (tieneGradoEspecificoAsignado(gradoRaw) ? gradoRaw : '');
-
-          const selAulas = perfil === 'TUTOR_AULA'
-            ? Array.from(document.querySelectorAll('#wrapCheckboxesAulas input[data-chk-aula="1"]:checked'))
-                .map(c => c.value.trim())
-                .filter(Boolean)
-            : [];
-
-          const puertaAsignada = perfil === 'TUTOR_PUERTA'
-            ? (document.getElementById('inpPerfPuerta')?.value || '').trim()
-            : '';
-
-          if (!nombre || !usuario || !clave) {
-            showToast('Complete Nombre Completo, Usuario y Contraseña.');
-            return;
-          }
-          if (perfil === 'TUTOR_PUERTA' && !puertaAsignada) {
-            showToast('Ingrese la puerta asignada para el perfil de puerta.');
-            return;
-          }
-
-          ensureStateExtensions(appState);
-
-          const idxByEdit = editingPerfilCode
-            ? appState.accessProfiles.findIndex(p => p.codigoPerfil === editingPerfilCode)
-            : -1;
-          const idxByUser = appState.accessProfiles.findIndex(
-            p => String(p.usuario || '').trim().toLowerCase() === usuario
-          );
-          const targetIdx = idxByEdit >= 0 ? idxByEdit : idxByUser;
-
-          const esGlobalAdmin = perfil === 'ADMINISTRADOR' && permisosAcceso.verTodasLasSedes;
-          const codigoFinal = targetIdx >= 0
-            ? appState.accessProfiles[targetIdx].codigoPerfil
-            : `PERF-${sedeCode}-${Date.now().toString().slice(-5)}`;
-
-          const estadoActual = targetIdx >= 0 ? (appState.accessProfiles[targetIdx].estado || 'ACTIVO') : 'ACTIVO';
-
-          const perfilGuardado = {
-            codigoPerfil: codigoFinal,
-            usuario,
-            clave,
-            perfil,
-            nombre,
-            codigoSede: esGlobalAdmin ? 'TODAS' : sedeCode,
-            nombreSede: esGlobalAdmin ? 'Todas las Sedes' : sedeCfg.nombreSede,
-            gradoAsignado,
-            aulasAsignadas: Array.from(new Set(selAulas)),
-            puertaAsignada,
-            permisosAcceso,
-            estado: estadoActual
-          };
-
-          if (targetIdx >= 0) {
-            appState.accessProfiles[targetIdx] = Object.assign({}, appState.accessProfiles[targetIdx], perfilGuardado);
-          } else {
-            appState.accessProfiles.push(perfilGuardado);
-          }
-
-          if (currentUser && String(currentUser.usuario || '').trim().toLowerCase() === usuario) {
-            currentUser = Object.assign({}, currentUser, perfilGuardado);
-          }
-
-          editingPerfilCode = null;
-          syncModoFormularioPerfil(null);
-
-          sincronizarAsociacionAlumnosTutores(appState);
-          saveState(appState, 'UPSERT_PERFIL_SEDE_AULA', { perfil: perfilGuardado });
-          lastPushedSerialized = JSON.stringify(appState);
-          renderCurrentTab();
-          showToast(targetIdx >= 0 ? `Perfil "${usuario}" actualizado.` : `Perfil "${usuario}" creado.`);
-        });
-      }
 
       container.querySelectorAll('[data-change-rol-perf]').forEach(sel => {
         sel.addEventListener('change', () => {
@@ -3900,16 +3130,8 @@ const programacionesSede = (appState.tbl_programaciones_tutor || []).filter(
             perf.aulasAsignadas = [];
             perf.puertaAsignada = '';
             perf.gradoAsignado = '';
-          } else if (perf.perfil === 'TUTOR_PUERTA') {
-            perf.aulasAsignadas = [];
-          } else if (perf.perfil === 'TUTOR_AULA') {
-            perf.puertaAsignada = '';
-          }
-          if (currentUser && String(currentUser.usuario || '').trim().toLowerCase() === String(perf.usuario || '').trim().toLowerCase()) {
-            currentUser = Object.assign({}, currentUser, perf);
           }
           saveState(appState, 'UPSERT_PERFIL_SEDE_AULA', { perfil: perf });
-          lastPushedSerialized = JSON.stringify(appState);
           renderCurrentTab();
           showToast(`Perfil de ${perf.usuario} actualizado a ${perf.perfil}.`);
         });
@@ -3919,17 +3141,8 @@ const programacionesSede = (appState.tbl_programaciones_tutor || []).filter(
         btn.addEventListener('click', () => {
           const perf = appState.accessProfiles.find(p => p.codigoPerfil === btn.dataset.togglePerf);
           if (!perf) return;
-          if (perf.usuario === 'admin.general') {
-            showToast('No se puede desactivar el administrador general.');
-            return;
-          }
           perf.estado = perf.estado === 'ACTIVO' ? 'INACTIVO' : 'ACTIVO';
-          if (editingPerfilCode === perf.codigoPerfil) {
-            editingPerfilCode = null;
-            syncModoFormularioPerfil(null);
-          }
           saveState(appState, 'TOGGLE_PERFIL', { codigoPerfil: perf.codigoPerfil, estado: perf.estado });
-          lastPushedSerialized = JSON.stringify(appState);
           renderCurrentTab();
           showToast(`Perfil ${perf.usuario} marcado como ${perf.estado}.`);
         });
@@ -3940,68 +3153,44 @@ const programacionesSede = (appState.tbl_programaciones_tutor || []).filter(
           const idx = appState.accessProfiles.findIndex(p => p.codigoPerfil === btn.dataset.delPerf);
           if (idx === -1) return;
           const borrado = appState.accessProfiles[idx];
-          if (borrado.usuario === 'admin.general') {
-            showToast('No se puede eliminar el administrador general.');
-            return;
-          }
-          if (editingPerfilCode === borrado.codigoPerfil) {
-            editingPerfilCode = null;
-            syncModoFormularioPerfil(null);
-          }
           appState.accessProfiles.splice(idx, 1);
           saveState(appState, 'DELETE_PERFIL', { codigoPerfil: borrado.codigoPerfil, usuario: borrado.usuario });
-          lastPushedSerialized = JSON.stringify(appState);
           renderCurrentTab();
           showToast(`Perfil ${borrado.usuario} eliminado.`);
         });
       });
 
-      const formProgTutor = document.getElementById('progTutorForm');
-      if (formProgTutor) {
-        formProgTutor.addEventListener('submit', e => {
-          e.preventDefault();
-          e.stopPropagation();
+      document.getElementById('progTutorForm').addEventListener('submit', e => {
+        e.preventDefault();
+        const usuarioTutor = document.getElementById('selProgTutor').value;
+        if (!usuarioTutor) {
+          showToast('Primero cree o seleccione un tutor en esta sede.');
+          return;
+        }
+        const tutorObj = appState.accessProfiles.find(p => p.usuario === usuarioTutor);
+        const aula = document.getElementById('selProgAula').value;
+        const diasTurno = document.getElementById('inpProgDias').value.trim();
+        const horaIngreso = document.getElementById('inpProgIngreso').value;
+        const horaSalida = document.getElementById('inpProgSalida').value;
+        if (!aula || !diasTurno || !horaIngreso || !horaSalida) return;
 
-          ensureStateExtensions(appState);
-          const usuarioTutor = (document.getElementById('selProgTutor')?.value || '').trim();
-          const aula = (document.getElementById('selProgAula')?.value || '').trim();
-          const diasTurno = (document.getElementById('inpProgDias')?.value || '').trim();
-          const horaIngreso = (document.getElementById('inpProgIngreso')?.value || '').trim();
-          const horaSalida = (document.getElementById('inpProgSalida')?.value || '').trim();
+        const prog = {
+          idProgramacion: `PRG-${sedeCode}-${Date.now().toString().slice(-5)}`,
+          codigoSede: sedeCode,
+          nombreSede: sedeCfg.nombreSede,
+          usuarioTutor,
+          nombreTutor: tutorObj ? tutorObj.nombre : usuarioTutor,
+          aula,
+          diasTurno,
+          horaIngreso,
+          horaSalida
+        };
 
-          if (!usuarioTutor) {
-            showToast('Primero cree o seleccione un tutor en esta sede.');
-            return;
-          }
-          if (!aula || !diasTurno || !horaIngreso || !horaSalida) {
-            showToast('Complete Aula, Días/Turno, Hora Ingreso y Hora Salida.');
-            return;
-          }
-
-          const tutorObj = appState.accessProfiles.find(
-            p => String(p.usuario || '').trim().toLowerCase() === usuarioTutor.toLowerCase()
-          );
-
-          const prog = {
-            idProgramacion: `PRG-${sedeCode}-${Date.now().toString().slice(-5)}`,
-            codigoSede: sedeCode,
-            nombreSede: sedeCfg.nombreSede,
-            usuarioTutor: tutorObj ? tutorObj.usuario : usuarioTutor,
-            nombreTutor: tutorObj ? tutorObj.nombre : usuarioTutor,
-            aula,
-            diasTurno,
-            horaIngreso,
-            horaSalida
-          };
-
-          appState.tbl_programaciones_tutor.unshift(prog);
-          sincronizarAsociacionAlumnosTutores(appState);
-          lastPushedSerialized = JSON.stringify(appState);
-          saveState(appState, 'ADD_PROGRAMACION_TUTOR', { programacion: prog });
-          renderCurrentTab();
-          showToast(`Programación agregada para ${prog.nombreTutor} en ${aula}.`);
-        });
-      }
+        appState.tbl_programaciones_tutor.unshift(prog);
+        saveState(appState, 'ADD_PROGRAMACION_TUTOR', { programacion: prog });
+        renderCurrentTab();
+        showToast(`Programación agregada para ${prog.nombreTutor} en ${aula}.`);
+      });
 
       container.querySelectorAll('[data-del-prog]').forEach(btn => {
         btn.addEventListener('click', () => {
@@ -4009,218 +3198,11 @@ const programacionesSede = (appState.tbl_programaciones_tutor || []).filter(
           if (idx === -1) return;
           const elim = appState.tbl_programaciones_tutor[idx];
           appState.tbl_programaciones_tutor.splice(idx, 1);
-          sincronizarAsociacionAlumnosTutores(appState);
-          lastPushedSerialized = JSON.stringify(appState);
           saveState(appState, 'DELETE_PROGRAMACION_TUTOR', { idProgramacion: elim.idProgramacion });
           renderCurrentTab();
           showToast('Programación eliminada.');
         });
       });
-
-      if (esAdminGlobal) {
-        const registrarLotePerfilesAdicionales = filasRaw => {
-          if (!Array.isArray(filasRaw) || !filasRaw.length) {
-            showToast('No se encontraron filas válidas para crear perfiles.');
-            return;
-          }
-
-          let creados = 0;
-          let actualizados = 0;
-
-          filasRaw.forEach((raw, idx) => {
-            const norm = Object.fromEntries(
-              Object.entries(raw).map(([k, v]) => [String(k || '').trim().toLowerCase(), String(v ?? '').trim()])
-            );
-
-            const usuario = (norm['usuario'] || norm['user'] || '').toLowerCase();
-            const nombre = norm['nombre'] || norm['nombre completo'] || '';
-            if (!usuario && !nombre) return;
-
-            const usuarioFinal = usuario || `user.${sedeCode.toLowerCase()}.${Date.now().toString().slice(-4)}.${idx + 1}`;
-            const nombreFinal = nombre || usuarioFinal;
-
-            const rolRaw = (norm['perfil'] || norm['rol'] || 'TUTOR_AULA').toUpperCase();
-            const perfilFinal = ['ADMINISTRADOR', 'TUTOR_PUERTA', 'TUTOR_AULA'].includes(rolRaw)
-              ? rolRaw
-              : 'TUTOR_AULA';
-
-            const sedeCodRaw = (norm['sede'] || norm['codigosede'] || norm['código sede'] || sedeCode).toUpperCase().slice(0, 3);
-            const sedeObj = SEDE_MAP[sedeCodRaw] || sedeCfg;
-            const verTodas = perfilFinal === 'ADMINISTRADOR' && (
-              ['TODAS', 'ALL', 'GLOBAL'].includes((norm['sede'] || '').toUpperCase()) ||
-              ['SI', 'SÍ', 'TRUE', '1'].includes((norm['vertodassedes'] || norm['todas las sedes'] || '').toUpperCase())
-            );
-
-            const gradoAsignado = perfilFinal === 'ADMINISTRADOR'
-              ? ''
-              : (norm['grado'] || norm['gradoasignado'] || (sedeObj.grados && sedeObj.grados[0]) || '');
-
-            const aulasStr = norm['aulas'] || norm['aulasasignadas'] || norm['aula'] || '';
-            const aulasAsignadas = perfilFinal === 'TUTOR_AULA'
-              ? Array.from(new Set(
-                  aulasStr.split(/[;|,]/).map(s => s.trim()).filter(Boolean)
-                ))
-              : [];
-
-            const puertaAsignada = perfilFinal === 'TUTOR_PUERTA'
-              ? (norm['puerta'] || norm['puertaasignada'] || 'Puerta Principal')
-              : '';
-
-            const clave = norm['clave'] || norm['contraseña'] || norm['password'] || (
-              perfilFinal === 'ADMINISTRADOR'
-                ? 'Admin2026!'
-                : (perfilFinal === 'TUTOR_PUERTA' ? `Puerta${sedeObj.codigoSede}!` : `Aula${sedeObj.codigoSede}!`)
-            );
-
-            const permisosAcceso = getDefaultPermisosPorPerfil(perfilFinal, sedeObj.codigoSede);
-            if (verTodas) permisosAcceso.verTodasLasSedes = true;
-
-            const existingIdx = appState.accessProfiles.findIndex(
-              p => String(p.usuario || '').toLowerCase() === usuarioFinal
-            );
-
-            const objPerfil = {
-              codigoPerfil: existingIdx >= 0
-                ? appState.accessProfiles[existingIdx].codigoPerfil
-                : `PERF-${sedeObj.codigoSede}-${Date.now().toString().slice(-4)}-${idx + 1}`,
-              usuario: usuarioFinal,
-              clave,
-              perfil: perfilFinal,
-              nombre: nombreFinal,
-              codigoSede: verTodas ? 'TODAS' : sedeObj.codigoSede,
-              nombreSede: verTodas ? 'Todas las Sedes' : sedeObj.nombreSede,
-              gradoAsignado,
-              aulasAsignadas,
-              puertaAsignada,
-              permisosAcceso,
-              estado: 'ACTIVO'
-            };
-
-            if (existingIdx >= 0) {
-              appState.accessProfiles[existingIdx] = Object.assign({}, appState.accessProfiles[existingIdx], objPerfil);
-              actualizados++;
-            } else {
-              appState.accessProfiles.push(objPerfil);
-              creados++;
-            }
-          });
-
-          if (!creados && !actualizados) {
-            showToast('No se procesó ningún perfil. Revise los datos ingresados.');
-            return;
-          }
-
-          ensureStateExtensions(appState);
-          lastPushedSerialized = JSON.stringify(appState);
-          saveState(appState, 'BULK_CREATE_PERFILES', {
-            codigoSede: sedeCode,
-            creados,
-            actualizados,
-            totalPerfiles: appState.accessProfiles.length
-          });
-          renderCurrentTab();
-          showToast(`Listo: ${creados} perfil(es) nuevo(s) creado(s) y ${actualizados} actualizado(s).`);
-        };
-
-        const btnPlantilla = document.getElementById('btnDescargarPlantillaPerfiles');
-        if (btnPlantilla) {
-          btnPlantilla.addEventListener('click', () => {
-            const sample = [
-              {
-                Usuario: `aula.${sedeCode.toLowerCase()}.extra1`,
-                Nombre: 'Prof. Elena Vargas',
-                Perfil: 'TUTOR_AULA',
-                Sede: sedeCode,
-                Grado: gradosSede[0] || '3° Grado A',
-                Aulas: aulasSede[0] ? aulasSede[0].nombreAula : 'Aula 101',
-                Puerta: '',
-                Clave: 'Aula2026!'
-              },
-              {
-                Usuario: `puerta.${sedeCode.toLowerCase()}.extra1`,
-                Nombre: 'Coord. Carlos Díaz',
-                Perfil: 'TUTOR_PUERTA',
-                Sede: sedeCode,
-                Grado: gradosSede[0] || '3° Grado A',
-                Aulas: '',
-                Puerta: 'Puerta Principal',
-                Clave: 'Puerta2026!'
-              }
-            ];
-
-            if (typeof XLSX !== 'undefined') {
-              const ws = XLSX.utils.json_to_sheet(sample);
-              const wb = XLSX.utils.book_new();
-              XLSX.utils.book_append_sheet(wb, ws, 'Perfiles_Adicionales');
-              XLSX.writeFile(wb, `plantilla_perfiles_${sedeCode}.xlsx`);
-              showToast(`Plantilla Excel descargada para ${sedeCode}.`);
-              return;
-            }
-
-            const headers = Object.keys(sample[0]);
-            const csvLines = [
-              headers.join(','),
-              ...sample.map(row => headers.map(h => `"${String(row[h] || '').replace(/"/g, '""')}"`).join(','))
-            ];
-            const blob = new Blob(['\uFEFF' + csvLines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = `plantilla_perfiles_${sedeCode}.csv`;
-            a.click();
-            URL.revokeObjectURL(url);
-            showToast(`Plantilla CSV descargada para ${sedeCode}.`);
-          });
-        }
-
-        const inpBulkFile = document.getElementById('inpBulkPerfilesFile');
-        if (inpBulkFile) {
-          inpBulkFile.addEventListener('change', e => {
-            const file = e.target.files && e.target.files[0];
-            if (!file || typeof XLSX === 'undefined') return;
-            const reader = new FileReader();
-            reader.onload = evt => {
-              try {
-                const data = new Uint8Array(evt.target.result);
-                const wb = XLSX.read(data, { type: 'array' });
-                const ws = wb.Sheets[wb.SheetNames[0]];
-                const rows = XLSX.utils.sheet_to_json(ws, { defval: '' });
-                registrarLotePerfilesAdicionales(rows);
-              } catch (_) {
-                showToast('No se pudo leer el archivo de perfiles.');
-              }
-            };
-            reader.readAsArrayBuffer(file);
-          });
-        }
-
-        const btnBulk = document.getElementById('btnProcesarBulkPerfiles');
-        if (btnBulk) {
-          btnBulk.addEventListener('click', () => {
-            const rawText = (document.getElementById('txtBulkPerfilesRaw')?.value || '').trim();
-            if (!rawText) {
-              showToast('Seleccione un archivo Excel/CSV o pegue al menos una línea de perfil.');
-              return;
-            }
-            const lines = rawText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-            const parsedRows = lines.map(line => {
-              const sep = line.includes('\t') ? '\t' : ',';
-              const cols = line.split(sep).map(c => c.trim());
-              return {
-                Usuario: cols[0] || '',
-                Nombre: cols[1] || '',
-                Perfil: cols[2] || 'TUTOR_AULA',
-                Sede: cols[3] || sedeCode,
-                Grado: cols[4] || '',
-                Aulas: cols[5] || '',
-                Puerta: cols[6] || '',
-                Clave: cols[7] || ''
-              };
-            });
-            registrarLotePerfilesAdicionales(parsedRows);
-          });
-        }
-      }
     }
   </script>
 </body>
