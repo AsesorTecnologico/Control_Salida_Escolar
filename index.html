@@ -2875,6 +2875,108 @@
 
     let selectedSedePerfilesAdmin = SEDES_Y_GRADOS[0].codigoSede;
 
+
+
+
+function importarPerfilesDesdeExcel(file, sedeCode, sedeNombre) {
+      if (!file || typeof XLSX === 'undefined') {
+        showToast('No se pudo leer el archivo Excel de perfiles.');
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = evt => {
+        try {
+          const data = new Uint8Array(evt.target.result);
+          const wb = XLSX.read(data, { type: 'array' });
+          const firstSheet = wb.Sheets[wb.SheetNames[0]];
+          const rows = XLSX.utils.sheet_to_json(firstSheet, { defval: '' });
+
+          if (!rows.length) {
+            showToast('El archivo Excel no contiene filas de usuarios.');
+            return;
+          }
+
+          let agregados = 0;
+          let actualizados = 0;
+
+          rows.forEach((row, idx) => {
+            const norm = Object.fromEntries(
+              Object.entries(row).map(([k, v]) => [String(k).trim().toLowerCase(), String(v).trim()])
+            );
+
+            const nombre = norm['nombre'] || norm['nombre completo'] || norm['docente'] || norm['tutor'] || '';
+            const usuario = (norm['usuario'] || norm['user'] || norm['correo'] || '').toLowerCase();
+            const clave = norm['clave'] || norm['contraseña'] || norm['contrasena'] || norm['password'] || 'Acceso2026!';
+            const perfilRaw = (norm['perfil'] || norm['rol'] || 'TUTOR_AULA').toUpperCase().replace(/\s+/g, '_');
+            const perfil = (perfilRaw === 'ADMINISTRADOR' || perfilRaw === 'TUTOR_PUERTA' || perfilRaw === 'TUTOR_AULA')
+              ? perfilRaw
+              : 'TUTOR_AULA';
+            const gradoAsignado = norm['grado'] || norm['grado asignado'] || '';
+            const aulasRaw = norm['aulas'] || norm['aula'] || norm['aulas asignadas'] || '';
+            const aulasAsignadas = aulasRaw
+              ? aulasRaw.split(/[,;|]/).map(s => s.trim()).filter(Boolean)
+              : [];
+            const puertaAsignada = norm['puerta'] || norm['puerta asignada'] || (perfil === 'TUTOR_PUERTA' ? 'Puerta Principal' : '');
+
+            if (!usuario || !nombre) return;
+
+            const permisosAcceso = getDefaultPermisosPorPerfil(perfil, sedeCode);
+            const existingIdx = appState.accessProfiles.findIndex(
+              p => String(p.usuario || '').toLowerCase() === usuario
+            );
+
+            const perfilObj = {
+              codigoPerfil: existingIdx >= 0
+                ? appState.accessProfiles[existingIdx].codigoPerfil
+                : `PERF-${sedeCode}-XLS-${Date.now().toString().slice(-4)}-${idx + 1}`,
+              usuario,
+              clave,
+              perfil,
+              nombre,
+              codigoSede: perfil === 'ADMINISTRADOR' && permisosAcceso.verTodasLasSedes ? 'TODAS' : sedeCode,
+              nombreSede: perfil === 'ADMINISTRADOR' && permisosAcceso.verTodasLasSedes ? 'Todas las Sedes' : sedeNombre,
+              gradoAsignado: perfil === 'ADMINISTRADOR' ? '' : gradoAsignado,
+              aulasAsignadas: perfil === 'TUTOR_AULA' ? aulasAsignadas : [],
+              puertaAsignada: perfil === 'TUTOR_PUERTA' ? puertaAsignada : '',
+              permisosAcceso,
+              estado: 'ACTIVO'
+            };
+
+            if (existingIdx >= 0) {
+              appState.accessProfiles[existingIdx] = perfilObj;
+              actualizados++;
+            } else {
+              appState.accessProfiles.push(perfilObj);
+              agregados++;
+            }
+          });
+
+          saveState(appState, 'IMPORT_EXCEL_PERFILES', { codigoSede: sedeCode, agregados, actualizados });
+          renderCurrentTab();
+          showToast(`Importación lista: ${agregados} nuevo(s), ${actualizados} actualizado(s) en ${sedeNombre}.`);
+        } catch (_) {
+          showToast('Error al procesar el archivo Excel de perfiles.');
+        }
+      };
+      reader.readAsArrayBuffer(file);
+    }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
     function renderPerfilesYProgramacionesAdmin(container) {
       ensureStateExtensions(appState);
 
