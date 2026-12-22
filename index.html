@@ -101,6 +101,10 @@
     let lastPushedSerialized = '';
     let activeSyncInFlight = false;
     let remoteSyncSource = 'Ninguno';
+    /*nuevo*/
+    let aulaFilterGrado = '';
+    let aulaFilterSeccion = '';
+    let aulaFilterNombre = '';
 
     const ASISTENCIA = {
       PRESENTE: 'PRESENTE',
@@ -2381,12 +2385,34 @@
     }
 
     /* VISTA EXCLUSIVA: TUTOR_AULA */
+  /* VISTA EXCLUSIVA: TUTOR_AULA */
     function renderTutorAulaModule(container) {
       if (!container || !currentUser) return;
       const sedeCode = currentUser.codigoSede || SEDES_Y_GRADOS[0].codigoSede;
       const sedeCfg = getSedeConfig(sedeCode);
-      const alumnosSede = getAlumnosVisiblesParaUsuario(currentUser);
-      const alumnosConAlarma = alumnosSede.filter(
+      const alumnosAlcance = getAlumnosVisiblesParaUsuario(currentUser);
+
+      // Opciones dinámicas de Grado y Sección según el alcance real del tutor
+      const gradosDisponibles = Array.from(new Set(alumnosAlcance.map(a => a.grado).filter(Boolean))).sort();
+      const seccionesDisponibles = Array.from(new Set(
+        alumnosAlcance
+          .filter(a => !aulaFilterGrado || a.grado === aulaFilterGrado)
+          .map(a => a.aula)
+          .filter(Boolean)
+      )).sort();
+
+      // Aplicación de los 3 filtros: Grado, Sección y Nombre/Código
+      const term = aulaFilterNombre.trim().toLowerCase();
+      const alumnosFiltrados = alumnosAlcance.filter(al => {
+        const matchGrado = !aulaFilterGrado || al.grado === aulaFilterGrado;
+        const matchSeccion = !aulaFilterSeccion || al.aula === aulaFilterSeccion;
+        const matchNombre = !term ||
+          String(al.nombreAlumno || '').toLowerCase().includes(term) ||
+          String(al.codigoAlumno || '').toLowerCase().includes(term);
+        return matchGrado && matchSeccion && matchNombre;
+      });
+
+      const alumnosConAlarma = alumnosAlcance.filter(
         a => (a.alarmaActiva || a.etapaFlujo === FLOW_STEP.NOTIFICADO_AULA) && a.asistencia === ASISTENCIA.PRESENTE
       );
 
@@ -2434,6 +2460,43 @@
             <h2 class="text-base font-extrabold text-slate-900 mb-1">Tutor Aula — ${sedeCfg.nombreSede} (${appState.fechaOperativa})</h2>
             <p class="text-xs text-slate-500 mb-4">Recibe notificación de <strong>«Llegó Puerta (familiar)»</strong> e indica que el <strong>alumno va a la puerta</strong>.</p>
 
+            <!-- BARRA DE FILTROS: GRADO, SECCIÓN/AULA Y NOMBRE -->
+            <div class="mb-4 p-3.5 rounded-xl bg-slate-50 border border-slate-200 grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
+              <div>
+                <label class="block text-[11px] font-bold text-slate-600 mb-1">Filtrar por Grado</label>
+                <select id="aulaFilterGradoSelect"
+                  class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800">
+                  <option value="">Todos los Grados</option>
+                  ${gradosDisponibles.map(g => `
+                    <option value="${g}" ${aulaFilterGrado === g ? 'selected' : ''}>${g}</option>
+                  `).join('')}
+                </select>
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-600 mb-1">Filtrar por Sección / Aula</label>
+                <select id="aulaFilterSeccionSelect"
+                  class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800">
+                  <option value="">Todas las Secciones</option>
+                  ${seccionesDisponibles.map(s => `
+                    <option value="${s}" ${aulaFilterSeccion === s ? 'selected' : ''}>${s}</option>
+                  `).join('')}
+                </select>
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-600 mb-1">Buscar por Nombre o Código</label>
+                <input id="aulaFilterNombreInput" type="text" value="${aulaFilterNombre.replace(/"/g, '&quot;')}"
+                  placeholder="Ej. Pérez, Lucía o ALU-101..."
+                  class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500" />
+              </div>
+              <div class="flex items-center justify-between md:justify-end gap-2">
+                <span class="text-[11px] font-bold text-slate-500">${alumnosFiltrados.length} de ${alumnosAlcance.length} alumno(s)</span>
+                <button type="button" id="aulaFilterClearBtn"
+                  class="px-3 py-2 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-bold">
+                  Limpiar
+                </button>
+              </div>
+            </div>
+
             <div class="overflow-x-auto border border-slate-200 rounded-xl">
               <table class="w-full text-left text-xs">
                 <thead class="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
@@ -2448,7 +2511,7 @@
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-100">
-                  ${alumnosSede.length ? alumnosSede.map(a => `
+                  ${alumnosFiltrados.length ? alumnosFiltrados.map(a => `
                     <tr class="${a.alarmaActiva ? 'bg-rose-50/80' : ''}">
                       <td class="px-3 py-2.5 font-bold text-slate-900">${a.nombreAlumno}</td>
                       <td class="px-3 py-2.5 text-slate-700">${a.grado}</td>
@@ -2484,7 +2547,7 @@
                   `).join('') : `
                     <tr>
                       <td colspan="7" class="px-4 py-8 text-center text-slate-400">
-                        No hay alumnos cargados aún para <strong>${sedeCfg.nombreSede}</strong>.
+                        No se encontraron alumnos con los filtros aplicados en <strong>${sedeCfg.nombreSede}</strong>.
                       </td>
                     </tr>
                   `}
@@ -2494,6 +2557,48 @@
           </div>
         </div>
       `;
+
+      // EVENTOS DE LOS 3 FILTROS
+      const gSel = document.getElementById('aulaFilterGradoSelect');
+      if (gSel) {
+        gSel.addEventListener('change', e => {
+          aulaFilterGrado = e.target.value;
+          aulaFilterSeccion = '';
+          renderCurrentTab();
+        });
+      }
+
+      const sSel = document.getElementById('aulaFilterSeccionSelect');
+      if (sSel) {
+        sSel.addEventListener('change', e => {
+          aulaFilterSeccion = e.target.value;
+          renderCurrentTab();
+        });
+      }
+
+      const nInp = document.getElementById('aulaFilterNombreInput');
+      if (nInp) {
+        nInp.addEventListener('input', e => {
+          aulaFilterNombre = e.target.value;
+          const pos = e.target.selectionStart || aulaFilterNombre.length;
+          renderCurrentTab();
+          const newInp = document.getElementById('aulaFilterNombreInput');
+          if (newInp) {
+            newInp.focus();
+            newInp.setSelectionRange(pos, pos);
+          }
+        });
+      }
+
+      const clrBtn = document.getElementById('aulaFilterClearBtn');
+      if (clrBtn) {
+        clrBtn.addEventListener('click', () => {
+          aulaFilterGrado = '';
+          aulaFilterSeccion = '';
+          aulaFilterNombre = '';
+          renderCurrentTab();
+        });
+      }
 
       const todosBtn = document.getElementById('indicarTodosPuertaBtn');
       if (todosBtn) {
