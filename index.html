@@ -1303,7 +1303,7 @@
       remoteSyncTimer = setInterval(() => {
         if (document.visibilityState === 'hidden') return;
         pullStateFromCloud(false);
-      }, 2500);
+      }, 2500); // Máximo 2.5 segundos
     }
 
     function enterApp(acc) {
