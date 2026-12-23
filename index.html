@@ -1347,27 +1347,12 @@
     }
 
     function getTabsForRole(perfil) {
-      const perm = (currentUser && currentUser.permisosAcceso)
-        ? currentUser.permisosAcceso
-        : getDefaultPermisosPorPerfil(perfil, currentUser && currentUser.codigoSede);
-
       if (perfil === 'TUTOR_PUERTA') {
-        const tabs = [{ id: 'tutorFlow', label: 'Flujo Puerta y Procesos (Sede)' }];
-        if (perm.puedeGestionarAulasYAlumnos) tabs.push({ id: 'cargaAlumnos', label: 'Carga de Alumnos y Aulas' });
-        if (perm.puedeConfigurarHorarios) tabs.push({ id: 'horarioGlobal', label: 'Horarios' });
-        if (perm.puedeAdministrarPerfiles) tabs.push({ id: 'perfilesProgramaciones', label: 'Perfiles y Programaciones Tutor' });
-        return tabs;
+        return [{ id: 'tutorFlow', label: 'Flujo Puerta (Sede)' }];
       }
-
       if (perfil === 'TUTOR_AULA') {
-        const tabs = [{ id: 'aulaModule', label: 'Módulo Tutor de Aula (Sede)' }];
-        if (perm.puedeNotificarAula || perm.puedeTerminarProceso) tabs.push({ id: 'tutorFlow', label: 'Flujo Puerta (Sede)' });
-        if (perm.puedeGestionarAulasYAlumnos) tabs.push({ id: 'cargaAlumnos', label: 'Carga de Alumnos y Aulas' });
-        if (perm.puedeConfigurarHorarios) tabs.push({ id: 'horarioGlobal', label: 'Horarios' });
-        if (perm.puedeAdministrarPerfiles) tabs.push({ id: 'perfilesProgramaciones', label: 'Perfiles y Programaciones Tutor' });
-        return tabs;
+        return [{ id: 'aulaModule', label: 'Módulo Tutor de Aula' }];
       }
-
       return [
         { id: 'cargaAlumnos', label: 'Carga de Alumnos y Aulas (Por Sede)' },
         { id: 'processBySede', label: 'Tabla de Procesos (Por Sede)' },
@@ -1396,6 +1381,7 @@
       });
     }
 
+    // 3. BLOQUEO DE ACCESO CRUZADO ENTRE MÓDULOS
     function renderCurrentTab() {
       ensureDayRollover(appState);
       updateHeaderBadges();
@@ -1403,19 +1389,11 @@
       if (!currentUser) return;
 
       if (currentUser.perfil === 'TUTOR_PUERTA') {
-        if (activeTab === 'perfilesProgramaciones' && puedeGestionarPerfilesYProg(currentUser)) {
-          stopContinuousAlarmLoop();
-          return renderPerfilesYProgramacionesAdmin(container);
-        }
         activeTab = 'tutorFlow';
         stopContinuousAlarmLoop();
         return renderTutorGateFlow(container);
       }
       if (currentUser.perfil === 'TUTOR_AULA') {
-        if (activeTab === 'perfilesProgramaciones' && puedeGestionarPerfilesYProg(currentUser)) {
-          stopContinuousAlarmLoop();
-          return renderPerfilesYProgramacionesAdmin(container);
-        }
         activeTab = 'aulaModule';
         return renderTutorAulaModule(container);
       }
@@ -2083,43 +2061,40 @@
     }
 
     function getAlumnosVisiblesParaUsuario(userObj) {
-      if (!userObj || !Array.isArray(appState.tbl_alumnos)) return [];
-      const sedeTarget = normTxt(userObj.codigoSede);
+   if (!userObj || !Array.isArray(appState.tbl_alumnos)) return [];
+   const sedeTarget = normTxt(userObj.codigoSede);
+   const esAdminTodas = userObj.perfil === 'ADMINISTRADOR' && (
+     sedeTarget === 'TODAS' ||
+     !!(userObj.permisosAcceso && userObj.permisosAcceso.verTodasLasSedes)
+   );
 
-      // Base: todos los alumnos de la sede del usuario
-      let lista = (sedeTarget === 'TODAS' || !sedeTarget)
-        ? [...appState.tbl_alumnos]
-        : appState.tbl_alumnos.filter(a => normTxt(a.codigoSede) === sedeTarget);
+   // Administrador general ve todas las sedes
+   if (esAdminTodas) {
+     return [...appState.tbl_alumnos];
+   }
 
-      // Si es TUTOR_PUERTA, siempre ve todos los alumnos de su sede (solo filtra por grado si el perfil lo restringe explícitamente y hay coincidencias)
-      if (userObj.perfil === 'TUTOR_PUERTA') {
-        const gradoTarget = normTxt(userObj.gradoAsignado);
-        if (gradoTarget) {
-          const porGrado = lista.filter(a => normTxt(a.grado) === gradoTarget);
-          if (porGrado.length > 0) return porGrado;
-        }
-        return lista;
-      }
+   // Todos los demás perfiles quedan restringidos estrictamente a su sede
+   let lista = appState.tbl_alumnos.filter(a => normTxt(a.codigoSede) === sedeTarget);
+   if (userObj.perfil === 'ADMINISTRADOR') return lista;
 
-      // Si es TUTOR_AULA, filtra por grado y aulas asignadas; si la combinación devuelve 0 pero sí hay alumnos en la sede, muestra los de la sede para no perder visibilidad
-      const gradoTarget = normTxt(userObj.gradoAsignado);
-      const tieneAulas = Array.isArray(userObj.aulasAsignadas) && userObj.aulasAsignadas.filter(Boolean).length > 0;
+   // Filtro estricto por grado asignado (si el perfil tiene uno configurado)
+   const gradoTarget = normTxt(userObj.gradoAsignado);
+   if (gradoTarget) {
+     lista = lista.filter(a => normTxt(a.grado) === gradoTarget);
+   }
 
-      if (!gradoTarget && !tieneAulas) {
-        return lista;
-      }
+   // Filtro estricto por aulas asignadas (aplica principalmente a TUTOR_AULA)
+   const aulasAsignadas = Array.isArray(userObj.aulasAsignadas)
+     ? userObj.aulasAsignadas.filter(Boolean).map(normTxt)
+     : [];
+   if (userObj.perfil === 'TUTOR_AULA' && aulasAsignadas.length > 0) {
+     const setAulas = new Set(aulasAsignadas);
+     lista = lista.filter(a => setAulas.has(normTxt(a.aula)));
+   }
 
-      let filtrada = [...lista];
-      if (gradoTarget) {
-        filtrada = filtrada.filter(a => normTxt(a.grado) === gradoTarget);
-      }
-      if (tieneAulas) {
-        const setAulas = new Set(userObj.aulasAsignadas.map(normTxt));
-        filtrada = filtrada.filter(a => setAulas.has(normTxt(a.aula)));
-      }
-
-      return filtrada.length > 0 ? filtrada : lista;
-    }
+   // Sin fallback: devuelve exactamente lo que corresponde al perfil (aunque sea 0)
+   return lista;
+ }
 
     /* VISTA EXCLUSIVA: TUTOR_PUERTA */
     /* VISTA EXCLUSIVA: TUTOR_PUERTA */
