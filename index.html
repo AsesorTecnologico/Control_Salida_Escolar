@@ -1327,7 +1327,7 @@
 
       ensureStateExtensions(appState);
       const perfilNormalizado = appState.accessProfiles.find(
-        p => String(p.usuario || '').toLowerCase() === String(acc.usuario || '').toLowerCase()
+        p => String(p.usuario || '').trim().toLowerCase() === String(acc.usuario || '').trim().toLowerCase()
       );
       currentUser = Object.assign({}, acc, perfilNormalizado || {});
 
@@ -2061,40 +2061,58 @@
     }
 
     function getAlumnosVisiblesParaUsuario(userObj) {
-   if (!userObj || !Array.isArray(appState.tbl_alumnos)) return [];
-   const sedeTarget = normTxt(userObj.codigoSede);
-   const esAdminTodas = userObj.perfil === 'ADMINISTRADOR' && (
-     sedeTarget === 'TODAS' ||
-     !!(userObj.permisosAcceso && userObj.permisosAcceso.verTodasLasSedes)
-   );
+      if (!userObj || !Array.isArray(appState.tbl_alumnos)) return [];
+      const sedeTarget = normTxt(userObj.codigoSede);
+      const esAdminTodas = userObj.perfil === 'ADMINISTRADOR' && (
+        sedeTarget === 'TODAS' ||
+        !!(userObj.permisosAcceso && userObj.permisosAcceso.verTodasLasSedes)
+      );
 
-   // Administrador general ve todas las sedes
-   if (esAdminTodas) {
-     return [...appState.tbl_alumnos];
-   }
+      // 1. Administrador general ve todas las sedes
+      if (esAdminTodas) {
+        return [...appState.tbl_alumnos];
+      }
 
-   // Todos los demás perfiles quedan restringidos estrictamente a su sede
-   let lista = appState.tbl_alumnos.filter(a => normTxt(a.codigoSede) === sedeTarget);
-   if (userObj.perfil === 'ADMINISTRADOR') return lista;
+      // 2. Aislamiento estricto por SEDE
+      const alumnosSede = appState.tbl_alumnos.filter(
+        a => normTxt(a.codigoSede) === sedeTarget
+      );
+      if (userObj.perfil === 'ADMINISTRADOR') return alumnosSede;
 
-   // Filtro estricto por grado asignado (si el perfil tiene uno configurado)
-   const gradoTarget = normTxt(userObj.gradoAsignado);
-   if (gradoTarget) {
-     lista = lista.filter(a => normTxt(a.grado) === gradoTarget);
-   }
+      // 3. Limpiar gradoAsignado (ignorar "Todos los Grados" o vacíos)
+      const gradoRaw = normTxt(userObj.gradoAsignado);
+      const tieneGradoEspecifico = gradoRaw &&
+        !gradoRaw.includes('TODOS') &&
+        !gradoRaw.includes('GENERAL') &&
+        gradoRaw !== '—';
 
-   // Filtro estricto por aulas asignadas (aplica principalmente a TUTOR_AULA)
-   const aulasAsignadas = Array.isArray(userObj.aulasAsignadas)
-     ? userObj.aulasAsignadas.filter(Boolean).map(normTxt)
-     : [];
-   if (userObj.perfil === 'TUTOR_AULA' && aulasAsignadas.length > 0) {
-     const setAulas = new Set(aulasAsignadas);
-     lista = lista.filter(a => setAulas.has(normTxt(a.aula)));
-   }
+      // 4. Limpiar aulasAsignadas (ignorar "Todas" o vacíos)
+      const aulasRaw = Array.isArray(userObj.aulasAsignadas)
+        ? userObj.aulasAsignadas
+            .map(normTxt)
+            .filter(x => x && !x.includes('TODAS') && !x.includes('GENERAL') && x !== '—')
+        : [];
 
-   // Sin fallback: devuelve exactamente lo que corresponde al perfil (aunque sea 0)
-   return lista;
- }
+      let lista = [...alumnosSede];
+
+      if (tieneGradoEspecifico) {
+        lista = lista.filter(a => {
+          const gAl = normTxt(a.grado);
+          return gAl === gradoRaw || gAl.includes(gradoRaw) || gradoRaw.includes(gAl);
+        });
+      }
+
+      if (userObj.perfil === 'TUTOR_AULA' && aulasRaw.length > 0) {
+        lista = lista.filter(a => {
+          const aAl = normTxt(a.aula);
+          return aulasRaw.some(req => aAl === req || aAl.includes(req) || req.includes(aAl));
+        });
+      }
+
+      // 5. Si la sede sí tiene alumnos pero el filtro dejó 0 por diferencia de texto,
+      // devuelve los de la misma sede para no dejar la vista en blanco
+      return lista.length > 0 ? lista : alumnosSede;
+    }
 
     /* VISTA EXCLUSIVA: TUTOR_PUERTA */
     /* VISTA EXCLUSIVA: TUTOR_PUERTA */
