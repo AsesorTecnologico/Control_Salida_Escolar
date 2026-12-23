@@ -1546,6 +1546,14 @@
       if (!container) return;
       ensureStateExtensions(appState);
 
+
+      // 👇 PUNTO 1 AQUÍ
+      const GRADOS_POR_NIVEL = {
+        Primaria: ['1° Grado', '2° Grado', '3° Grado', '4° Grado', '5° Grado', '6° Grado'],
+        Inicial: ['3 años', '4 años', '5 años']
+      };
+
+
       const sedeCode = getActiveSedeCode() || SEDES_Y_GRADOS[0].codigoSede;
       const sedeCfg = getSedeConfig(sedeCode);
 
@@ -1568,6 +1576,15 @@
       const opcionesGrados = (Array.isArray(sedeCfg.grados) && sedeCfg.grados.length)
         ? sedeCfg.grados
         : ['1° Grado A', '2° Grado A', '3° Grado A', '4° Grado A', '5° Grado A', '6° Grado A'];
+
+
+        const nivelActual = aulaEnEdicion
+        ? (aulaEnEdicion.nivel === 'Inicial' || getNivelDeGrado(aulaEnEdicion.grado) === 'Inicial' ? 'Inicial' : 'Primaria')
+        : 'Primaria';
+
+      const opcionesGrados = GRADOS_POR_NIVEL[nivelActual];
+
+
 
       container.innerHTML = `
         <div class="space-y-6 fade-in">
@@ -1593,8 +1610,8 @@
               <div>
                 <label class="block text-[11px] font-bold text-slate-700 mb-1">Nivel</label>
                 <select id="inpNivelAula" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold">
-                  <option value="Inicial" ${(aulaEnEdicion && (aulaEnEdicion.nivel === 'Inicial' || getNivelDeGrado(aulaEnEdicion.grado) === 'Inicial')) ? 'selected' : ''}>Inicial</option>
-                  <option value="Primaria" ${(!aulaEnEdicion || (aulaEnEdicion.nivel !== 'Inicial' && getNivelDeGrado(aulaEnEdicion.grado) === 'Primaria')) ? 'selected' : ''}>Primaria</option>
+                  <option value="Inicial" ${nivelActual === 'Inicial' ? 'selected' : ''}>Inicial</option>
+                  <option value="Primaria" ${nivelActual === 'Primaria' ? 'selected' : ''}>Primaria</option>
                 </select>
               </div>
               <div>
@@ -1752,6 +1769,18 @@
       `;
 
       bindAdminSedeSelector(container);
+
+
+      const inpNivelAulaEl = container.querySelector('#inpNivelAula');
+      const inpGradoAulaEl = container.querySelector('#inpGradoAula');
+      if (inpNivelAulaEl && inpGradoAulaEl) {
+        inpNivelAulaEl.addEventListener('change', () => {
+          const lista = GRADOS_POR_NIVEL[inpNivelAulaEl.value] || GRADOS_POR_NIVEL.Primaria;
+          inpGradoAulaEl.innerHTML =
+            `<option value="">— General / Sin grado fijo —</option>` +
+            lista.map(g => `<option value="${g}">${g}</option>`).join('');
+        });
+      }
 
       const aulaForm = container.querySelector('#aulaSedeForm');
       if (aulaForm) {
